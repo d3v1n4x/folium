@@ -1,0 +1,92 @@
+# folium: requirements
+
+Personal-use Windows desktop reader for PDF and EPUB. Runs fully locally: no sync, no cloud, no export.
+Priorities: optimized as far as practical (not at any cost), very smooth, lightweight, extremely minimal GUI,
+hacker / classy / dark style. Build exactly what is listed here, nothing more.
+
+## Open files and session
+- Ctrl+O opens a file. Several files can be open at once ("tabs", but there is **no tab bar**).
+  Opening an already open file creates another tab on it.
+- Ctrl+Tab switches between open files. Ctrl+W closes the current one.
+- Single window: launching the app again focuses the existing window.
+- Restarting the app restores open tabs, their order, the active tab, positions and zoom.
+  Reopening a file returns to its last position.
+- A file that was deleted or moved is dropped from the restored session with a one-line message.
+- The Windows title bar shows the file name, with `*` when it has unsaved changes.
+
+## Command search (Shift Shift)
+- Pressing Shift twice opens a search box. Typing filters:
+  - open files (Enter switches to it);
+  - commands: open, close, save, go to page, search in file, bookmarks, highlights, invert, snow.
+- Up/Down selects, Enter runs, Esc closes.
+
+## Reading and navigation
+- PDF: continuous vertical scroll.
+- EPUB: **always two pages** side by side, turned left/right, never scrolled. The book's CSS must render correctly.
+- Left/Right: previous/next page. Home/End: first/last page.
+- Alt+Left/Right: back/forward through the jump history.
+- Internal links inside a book are clickable. External links are not opened.
+- Ctrl+G: go to page N (PDF only). The box always shows "current page / total".
+- Zoom: **Ctrl+mouse wheel only** (in EPUB it changes text size). No keyboard zoom, no reset shortcut.
+- Ctrl+C copies the selected text.
+
+## Search
+- Ctrl+F searches the current file. Enter / Shift+Enter: next / previous match.
+- Case-insensitive; diacritics must match exactly.
+
+## Saving
+- Bookmark and highlight/note changes, for PDF and EPUB, are written **only on Ctrl+S**, for the current file.
+- Unsaved files are marked with `*`. Closing such a file or the app asks Save / Discard / Cancel.
+  A crash loses unsaved changes.
+- The same file open in two tabs shares its changes.
+- Writes are safe (temporary file, then replace).
+- Locked or read-only file: show an error and keep the changes in memory.
+- File changed by another program while open: ask before overwriting.
+
+## Table of contents / bookmarks (Ctrl+B)
+- The file's table of contents and the user's bookmarks are **one list**. Every entry can be edited or deleted,
+  and changes are written into the file, for PDF and for EPUB (standard EPUB navigation).
+- Drag and drop reorders entries and changes parent/child hierarchy.
+- Ctrl+D adds a bookmark at the current page. F2 renames. Delete removes the entry and its children.
+- Up/Down and Enter, or a click, jumps to an entry.
+- Accepted limitation: editing a PDF outline drops the colour / bold styling of the original entries.
+
+## Highlights and notes
+- Select text, press **A**: highlight. Press **N**: highlight with a note.
+- One colour, **green**. No underline.
+- Note editor: Enter inserts a new line, **Ctrl+Enter** confirms the note, Esc cancels.
+  (Writing to disk still needs Ctrl+S.)
+- Click a highlight to select it. **U** edits its note (adds one if it has none).
+  **D** deletes the highlight together with its note.
+- Hover shows part of the note (about 3 lines). **Ctrl+click** shows the whole note; Esc or a click outside closes it.
+- **Ctrl+L**: list of all highlights of the current file, with or without notes.
+  - Up/Down moves, **Enter** jumps (not click) and the panel closes.
+  - The cursor starts on the currently selected highlight; otherwise on the first highlight of the current page;
+    if that page has none, on the next one after it, else the last one.
+- PDF: standard annotations stored in the file, visible to other apps. Highlights made by other apps can be
+  edited and deleted too.
+- EPUB: stored in a local database; the book file is not touched by highlights or notes.
+  Notes are still found after the file is renamed or moved.
+
+## Appearance
+- With no file open: completely empty, **only Matrix digital rain**. No text, no hints.
+- No toolbar, menu, tab bar or status line: only the content. Errors appear as a short toast. UI text in English.
+- Terminal-style monospace font (JetBrains Mono).
+- Follows the Windows theme. Dark: black background, green/white text. Light: white background, black text.
+- Book content keeps its own colours and fonts. **I** toggles colour inversion of content, for all tabs, remembered.
+
+## Snow effect
+- A small, faint snowflake icon at the top right toggles it. Shown only when a file is open.
+  Off by default; the choice is remembered.
+- Snow falls across the whole window and piles up on the bottom of the window and on the top edges of
+  panels and the search box.
+- Moving the mouse makes wind. Sweeping through a pile knocks the snow off: it falls to the ground, and a
+  ground pile is flung up and settles again.
+- Holding the mouse button on a pile and dragging rolls a snowball; releasing throws it.
+- Snow never blocks clicking or selecting the content underneath.
+- Snow and Matrix rain stop running while the window is hidden or minimized.
+
+## Out of scope
+OCR (scanned PDFs cannot be highlighted or searched), DRM-protected EPUB, password-protected PDF (only a
+"not supported" message), drag-and-drop to open files, default-app registration for .pdf/.epub, export, sync,
+printing.

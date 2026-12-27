@@ -1,0 +1,132 @@
+# folium: implementation plan
+
+Requirements: `SPEC.md`. This file: architecture, slices and their state.
+
+## How to work
+1. Take the first slice that is not `done`. Set it to `in progress`.
+2. Implement it. Verify with a successful test run.
+3. Set it to `awaiting user test`, tell the user what to try and what they should see. They may ask you to test
+   instead. No slice is accepted without this test.
+4. Fix from chat feedback until accepted. Record here anything that must persist; changed requirements go to `SPEC.md`.
+5. On acceptance: set `done`, commit, end the turn.
+6. If the same thing fails twice: record what was tried under the slice, stop and ask.
+7. After the last slice: deliver the final build.
+
+Chat with the user in casual Vietnamese. When revising something they already read, show only the change.
+
+## Architecture
+- **Shell:** Tauri 2, portable exe. Plugins: single-instance, dialog.
+- **Frontend:** vanilla TypeScript + Vite, no UI framework. Vitest.
+- **PDF:** native MuPDF through the `mupdf` crate (checked: 0.8.0).
+  - MuPDF types are treated as `!Send`: one dedicated Rust thread owns all PDF documents and takes requests over a
+    channel. Parallel rendering only if measurements require it (`init_thread_context` per worker).
+  - Page bitmaps go to the WebView through a custom URI scheme. Pick the pixel format from the slice 1 measurement.
+  - Continuous scroll is virtualized: render only visible pages and neighbours, at `devicePixelRatio`.
+  - Text selection: transparent DOM text layer built from MuPDF character quads; highlight quads come from the
+    selected character range (do not rely on `highlight_selection`, unverified).
+- **EPUB:** foliate-js (MIT, unstable API) copied into `vendor/foliate-js` at a recorded commit.
+  - Patch `paginator.js` to force two columns: it otherwise drops to one in portrait (`@container (orientation: portrait)`)
+    and in narrow containers (`divisor` line). Record the patch.
+  - CSP must block scripts from books (`script-src 'self'`); its iframe sandbox does not.
+- **Storage:** SQLite in `%APPDATA%\folium`: session, per-file last position, settings (invert, snow), EPUB highlights.
+  Session and settings save automatically; only document changes wait for Ctrl+S.
+- **Effects:** canvas + `requestAnimationFrame`, fully stopped when off, hidden or minimized.
+- **Keys:** one keymap module; letter shortcuts match `event.code` (Vietnamese IME such as Unikey must not break them).
+  Disable WebView2 browser accelerator keys and built-in zoom.
+- **Commands:** one command registry used by both the keymap and the Shift Shift palette.
+
+Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `effects`),
+`src-tauri/src/` (`pdf`, `epub`, `db`, `files`), `vendor/`, `fixtures/` (small PDF/EPUB files with Vietnamese text).
+
+## Verification for every slice
+`cargo test` + `npm test` on fixtures, including save-then-reopen wherever a file is written; then the user's manual
+checklist, including pressing shortcuts with Unikey on.
+
+---
+
+## Slice 0: setup. State: done
+`cargo test`, `npm test`, `npm run build` pass; `npm run tauri dev` opens the window.
+`mupdf` is pinned to a git commit (0.8.0 fails on MSVC), and `mupdf-sys` is built with `opt-level = 3` in dev.
+**Build**
+- Give the user these commands to run (admin), then check the versions:
+  ```
+  winget install Rustlang.Rustup
+  winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  winget install LLVM.LLVM
+  ```
+  Node is already installed. If bindgen cannot find libclang, set `LIBCLANG_PATH` to LLVM's `bin`.
+- `git init` with `.gitignore`; Tauri 2 + Vite + TypeScript skeleton; Vitest; add `mupdf` (check its Cargo features: drop
+  Tesseract, keep what PDF rendering and fonts need) and vendor foliate-js. Update `CLAUDE.md` commands.
+
+**Done:** app builds and opens an empty window; a cargo test reads a fixture PDF's page count through MuPDF.
+**User test:** run `npm run tauri dev`; an empty window appears.
+
+## Slice 1: read a PDF. State: todo
+**Build:** Ctrl+O; PDF thread; virtualized continuous scroll; text layer with selection and Ctrl+C; dark/light theme and
+font; browser accelerators off; "not supported" message for password PDFs; toast.
+**Measure:** page render + transfer time on a large PDF (hundreds of pages, image-heavy) and memory. Record numbers here
+and choose the pixel transfer method from them.
+**Done:** tests for open, page count, render size, character quads.
+**User test:** open a big PDF, scroll fast (no visible stutter or long blank pages), select and copy Vietnamese text,
+switch the Windows theme.
+
+## Slice 2: tabs, palette, navigation. State: todo
+**Build:** multiple tabs (same file twice allowed), Ctrl+Tab, Ctrl+W, title bar; Shift Shift palette (two Shift taps with
+no other key between them); command registry; single instance; session and last-position restore, missing-file message;
+Left/Right, Home/End, Ctrl+G, internal links, jump history with Alt+Left/Right; Ctrl+wheel zoom; I invert; Matrix rain
+when no file is open.
+**Done:** tests for history, session round-trip, palette filtering, Shift Shift detection.
+**User test:** open 3 files (one twice), switch via Ctrl+Tab and palette, jump around and go back, restart the app and
+check everything returns; close all and see only the rain.
+
+## Slice 3: EPUB. State: todo
+**Build:** load EPUB into foliate-js, forced two pages, book CSS, CSP; reuse navigation, history, zoom (text size), invert,
+session (position as CFI), internal links, palette; message for DRM books.
+**Done:** tests for CFI position round-trip; a fixture with a `<script>` proves it does not run (check in the real app).
+**User test:** open a styled EPUB, resize narrow and wide (always two pages), turn pages, zoom, restart.
+
+## Slice 4: PDF highlights, notes, saving. State: todo
+**Build:** A, N, U, D, click select, hover preview, Ctrl+click full note, note editor; Ctrl+S, dirty `*`,
+Save/Discard/Cancel on close and exit; safe write; locked / read-only / externally-changed handling.
+**Notes:** first prove the save path. Load documents so that no file handle blocks replacing the file; use incremental
+save when `can_be_saved_incrementally()`, else full save; confirm the incremental flag works with the chosen save call.
+Existing annotations from other apps behave like our own.
+**Done:** save-reopen tests for create, edit, delete; original bytes untouched until Ctrl+S.
+**User test:** highlight and annotate, save, open the file in Edge or Acrobat and see them; discard path; save while the
+file is locked.
+
+## Slice 5: EPUB highlights and the Ctrl+L list. State: todo
+**Build:** same interactions on EPUB with CFI ranges stored in SQLite on Ctrl+S; match a file by content hash first, then
+path, and update both after writes. Ctrl+L list for PDF and EPUB (rows: page or chapter, quoted text, note), starting
+cursor as in SPEC.
+**Done:** tests for DB round-trip, renamed/moved file, starting-cursor rules.
+**User test:** annotate an EPUB, save, rename the file, reopen; walk the list with arrows and Enter.
+
+## Slice 6: bookmarks. State: todo
+**Build:** Ctrl+B panel, Ctrl+D, F2, Delete, jump, drag and drop (reorder and nest). A new entry goes right after the
+section being read, at the same level. Written on Ctrl+S.
+**PDF:** `set_outlines` replaces the whole tree; test that destinations survive a round-trip. If they do not, edit the
+outline objects directly.
+**EPUB:** rewrite `nav.xhtml` and/or `toc.ncx` (create one if the book has none), copy other zip entries unchanged,
+keep `mimetype` first and uncompressed. A bookmark in the middle of a chapter needs a target: add an invisible `id`
+attribute to the element at the top of the page.
+**Done:** save-reopen tests for add, rename, delete, move on both formats.
+**User test:** reorganize a table of contents, save, check it in another reader.
+
+## Slice 7: search. State: todo
+**Build:** Ctrl+F for PDF (MuPDF text) and EPUB (own walk over spine sections; foliate's search is very slow), match
+highlighting, Enter / Shift+Enter, jumps enter the history. Compare NFC-normalized lowercase text.
+**Done:** tests with Vietnamese upper/lower case and diacritics.
+**User test:** search a long PDF and EPUB; the UI stays responsive.
+
+## Slice 8: snow. State: todo
+**Build:** everything in SPEC "Snow effect". The canvas lets pointer events through; consume a mouse press only when it
+starts on a pile.
+**Done:** tests for pile accumulation / removal logic; CPU is idle when off or minimized.
+**User test:** toggle it, let it pile up, blow, sweep, roll and throw; select text while it snows.
+
+## Slice 9: release. State: todo
+**Build:** release profile tuned for size and speed (LTO, strip), portable exe, app icon. Measure cold start, idle and
+loaded memory, exe size; record here and fix obvious outliers.
+**Done:** all tests pass; release exe runs from a plain folder.
+**User test:** daily-use pass over every SPEC section with the release exe.

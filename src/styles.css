@@ -1,0 +1,3 @@
+:root { color-scheme: light dark; }
+html, body { margin: 0; height: 100%; background: #fff; }
+@media (prefers-color-scheme: dark) { html, body { background: #000; } }
