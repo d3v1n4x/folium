@@ -2,6 +2,8 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
+**Testing mode: full run** (slices 10 and 11, then one user test).
+
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
 2. Implement it. Verify with a successful test run.
@@ -11,6 +13,10 @@ Requirements: `SPEC.md`. This file: architecture, slices and their state.
 5. On acceptance: set `done`, commit, end the turn.
 6. If the same thing fails twice: record what was tried under the slice, stop and ask.
 7. After the last slice: deliver the final build.
+
+In full run: one fresh subagent per slice, verify with a successful test run (earlier tests included), set
+`verified`, commit, move on. States: `todo`, `verified`, `done`, `blocked`, `fix in slice N`. A slice that fails the same
+way twice is `blocked`. The user tests after the last slice.
 
 Chat with the user in casual Vietnamese. When revising something they already read, show only the change.
 
@@ -267,3 +273,24 @@ loaded memory, exe size; record here and fix obvious outliers.
   the android, ios and `64x64.png` output).
 - The built exe is copied to `release/folium.exe` (not committed).
 **User test:** daily-use pass over every SPEC section with the release exe.
+
+## Slice 10: feedback on slice 8, calm snow. State: todo
+Depends on: 8.
+**Build:** SPEC "Weather effects", the Snow, Wind and "arrive gradually" points. Remove piling, sweeping, snowballs and
+all mouse press/click interception (delete `effects/pile.ts` and its test, and forwarding that only served them). Keep
+the pointer-move forwarding from EPUB pages. Flakes are pre-rendered snowflake sprites, readable on white pages and the
+black background. Tested logic (spawn, fall, local gust and its decay) lives apart from the canvas. The flake button
+and `snow` command stay until slice 11.
+**Done:** tests show a gust changes only particles near the pointer path and decays, and that switching on does not
+fill the screen at once; `npm test`, `npm run build`, `cargo test` pass; seen working in the real app.
+**User test:** turn snow on, watch it start, sweep the mouse through it, select and click under it.
+
+## Slice 11: rain and the effect command. State: todo
+Depends on: 10.
+**Build:** the rest of SPEC "Weather effects": rain (same engine as snow), the `effect` command and its box with the
+slide switch, removal of the flake button and `snow` command. Store on/off and the chosen effect in settings (the old
+`snow` setting is ignored, so the effect starts off). Name the new code so it is not confused with the Matrix rain in
+`effects/rain.ts`. Update `README.md`.
+**Done:** session round-trip test with both settings; tests for the box (options only while on, keys, click); all tests
+and build pass; seen working in the real app in a PDF and an EPUB, both themes.
+**User test:** Shift Shift, `effect`, slide on, switch snow/rain, sweep the mouse, restart the app, slide off.

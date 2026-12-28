@@ -28,7 +28,7 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 ## Command search (Shift Shift)
 - Pressing Shift twice opens a search box. Typing filters the commands (open files are not listed; use Ctrl+Tab):
   open, close, close all, reopen closed tab, save, go to page, search in file, bookmarks, highlights, rotate left, rotate right,
-  invert, theme, snow, quit.
+  invert, theme, effect, quit.
 - Up/Down selects, Enter runs, Esc closes.
 - `theme` opens a list of **auto**, **dark** and **light** with the current one selected; Up/Down, Enter applies,
   Esc closes.
@@ -102,16 +102,21 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
   is remembered. Dark: black background, green/white text. Light: white background, black text.
 - Book content keeps its own colours and fonts. **I** toggles colour inversion of content, for all tabs, remembered.
 
-## Snow effect
-- A small, faint snowflake icon at the top right toggles it. Shown only when a file is open.
-  Off by default; the choice is remembered.
-- Snow falls across the whole window and piles up on the bottom of the window and on the top edges of
-  panels and the search box.
-- Moving the mouse makes wind. Sweeping through a pile knocks the snow off: it falls to the ground, and a
-  ground pile is flung up and settles again.
-- Holding the mouse button on a pile and dragging rolls a snowball; releasing throws it.
-- Snow never blocks clicking or selecting the content underneath.
-- Snow and Matrix rain stop running while the window is hidden or minimized.
+## Weather effects
+- Off by default. The `effect` command (Shift Shift) opens a small box with an on/off slide switch. While it is on,
+  the box also shows the choices **snow** and **rain**, one at a time, the current one marked. Up/Down moves, Enter or a
+  click applies, Left/Right slides the switch, Esc or a click outside closes. The box stays open after a change.
+- On/off and the chosen effect are remembered; the first time it is switched on, it snows.
+- There is no on-screen button. The effect runs only while a file is open.
+- **Snow:** real snowflake shapes (six arms, several variants), slowly drifting and turning, calm. Nothing settles:
+  flakes leave at the bottom of the window.
+- **Rain:** like the snow, but raindrops: thin short streaks, faster than snow yet gentle and sparse. No splashes, no
+  puddles.
+- Both arrive gradually from above and unevenly, never all at once.
+- **Wind:** sweeping the mouse is a light breeze. Only the flakes or drops near the pointer's path are pushed, slightly,
+  in the direction of the sweep, then settle back into their natural fall. The rest of the window is unaffected.
+- The effect never blocks clicking or selecting the content underneath, and never covers it with anything that stays.
+- The effect and Matrix rain stop running while the window is hidden or minimized.
 
 ## Out of scope
 OCR (scanned PDFs cannot be highlighted or searched), DRM-protected EPUB, password-protected PDF (only a
