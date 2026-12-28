@@ -165,6 +165,23 @@ Existing annotations from other apps behave like our own.
 **User test:** highlight and annotate, save, open the file in Edge or Acrobat and see them; discard path; save while the
 file is locked.
 
+## Slice 4b: feedback on slice 4. State: todo
+**Build:**
+- Fix: after a save refused because another process locked the file, saving still fails once the lock is released, and
+  also after closing the tab and reopening the file (reported by the user; lock made with the command in `CLAUDE.md`).
+  Reproduce in the real app before fixing. `refused_saves_keep_the_changes` passes, but it adds a second highlight
+  before retrying and never reopens the file, so it does not cover this.
+- Highlight shortcut: H instead of A.
+- Highlights stay green when content is inverted (today they turn pink); inverted content shows terminal-style green.
+- The unsaved-changes box offers only Save and Discard; Esc cancels. The overwrite question for an externally changed
+  file is unchanged.
+- Read-only PDF: H, N, U, D make no change and show a toast. Reading, hover and Ctrl+click on existing notes still work.
+
+**Done:** tests for retry after a lock is released (no new change in between, and after reopening) and for refusing
+changes to a read-only file.
+**User test:** lock, save, release, save; invert with highlights; close with changes (Save, Discard, Esc); try H, N, U,
+D on a read-only file.
+
 ## Slice 5: EPUB highlights and the Ctrl+L list. State: todo
 **Build:** same interactions on EPUB with CFI ranges stored in SQLite on Ctrl+S; match a file by content hash first, then
 path, and update both after writes. Ctrl+L list for PDF and EPUB (rows: page or chapter, quoted text, note), starting

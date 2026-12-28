@@ -55,11 +55,15 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 
 ## Saving
 - Bookmark and highlight/note changes, for PDF and EPUB, are written **only on Ctrl+S**, for the current file.
-- Unsaved files are marked with `*`. Closing such a file or the app asks Save / Discard / Cancel.
+- Unsaved files are marked with `*`. Closing such a file or the app asks **Save** / **Discard**; Esc cancels (there is no
+  Cancel option).
   A crash loses unsaved changes.
 - The same file open in two tabs shares its changes.
 - Writes are safe (temporary file, then replace).
-- Locked or read-only file: show an error and keep the changes in memory.
+- Read-only file: changes that would be written into it (PDF highlights and notes, bookmarks) cannot be made at all;
+  trying shows a short message. EPUB highlights and notes are still allowed, as they do not touch the file.
+- Save refused (file locked, or made read-only after the changes): show an error and keep the changes in memory. A
+  later save succeeds once the cause is gone.
 - File changed by another program while open: ask before overwriting.
 
 ## Table of contents / bookmarks (Ctrl+B)
@@ -71,8 +75,9 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - Accepted limitation: editing a PDF outline drops the colour / bold styling of the original entries.
 
 ## Highlights and notes
-- Select text, press **A**: highlight. Press **N**: highlight with a note.
-- One colour, **green**. No underline.
+- Select text, press **H**: highlight. Press **N**: highlight with a note.
+- One colour, **green**. No underline. It stays green with colour inversion (**I**) on or off; inverted (dark) content
+  shows it terminal-style green.
 - Note editor: Enter inserts a new line, **Ctrl+Enter** confirms the note, Esc cancels.
   (Writing to disk still needs Ctrl+S.)
 - Click a highlight to select it. **U** edits its note (adds one if it has none).

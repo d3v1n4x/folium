@@ -25,4 +25,6 @@ Run `npm install` first.
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, connect over CDP
   (`http://127.0.0.1:9222/json`) and open files with `window.openPath(path)` / `window.openPaths(paths)`. The app is
   single instance: a folium the user has open takes over the launch, so ask them to close it first.
+- To test a save refused by a lock, hold the file from another PowerShell (full path), then release it:
+  `$f = [IO.File]::Open("C:\path\to\file.pdf", 'Open', 'Read', 'Read')`, later `$f.Close()`.
 - MuPDF is AGPL-3.0: fine for personal use; distributing the app would require releasing the source.
