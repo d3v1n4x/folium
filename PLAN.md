@@ -188,6 +188,19 @@ cursor as in SPEC.
 
 **User test:** annotate an EPUB, save, rename the file, reopen; walk the list with arrows and Enter.
 
+## Slice 5b: feedback on slice 5. State: todo
+**Build:**
+- Ctrl+L list: a click on a row jumps, like Enter (`openList` in `palette.ts` turns clicks off).
+- Starting cursor, PDF and EPUB: the selected highlight, otherwise the one nearest to what is on screen, before or
+  after (`startCursor` in `annotations.ts` now takes the first on the current page, else the next, else the last).
+  Nearness must be a distance in the document, not only a before/on/after side.
+- Fix: in EPUB the user sees the cursor always start on the first row. Not investigated; reproduce it in the real app
+  first (a short run on `fixtures/sample.epub` did start on the last row with all highlights behind).
+- Fix: in PDF the user sees only an earlier highlight taken as the nearest.
+
+**Done:** tests for the nearest rule (before, after, on screen) for both formats.
+**User test:** open the list between two highlights, closer to one then to the other, in a PDF and an EPUB; click a row.
+
 ## Slice 6: bookmarks. State: todo
 **Build:** Ctrl+B panel, Ctrl+D, F2, Delete, jump, drag and drop (reorder and nest). A new entry goes right after the
 section being read, at the same level. Written on Ctrl+S.

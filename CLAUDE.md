@@ -25,6 +25,11 @@ Run `npm install` first.
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, connect over CDP
   (`http://127.0.0.1:9222/json`) and open files with `window.openPath(path)` / `window.openPaths(paths)`. The app is
   single instance: a folium the user has open takes over the launch, so ask them to close it first.
+  - CDP input takes CSS pixels; a screenshot is larger by `devicePixelRatio`.
+  - A book page is an iframe inside a closed shadow root: evaluate in its frame's execution context.
+  - Stopping the `tauri dev` task can leave `folium.exe` running: stop it by the process id of your own build.
+- Agent builds (`cargo test`, `tauri dev`, `tauri build`) set `CARGO_TARGET_DIR` to a stable folder outside
+  `src-tauri/target`, so the user's MuPDF build is not recompiled.
 - To test a save refused by a lock, hold the file from another PowerShell (full path), then release it:
   `$f = [IO.File]::Open("C:\path\to\file.pdf", 'Open', 'Read', 'Read')`, later `$f.Close()`.
 - MuPDF is AGPL-3.0: fine for personal use; distributing the app would require releasing the source.

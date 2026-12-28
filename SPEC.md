@@ -82,9 +82,9 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
   **D** deletes the highlight together with its note.
 - Hover shows part of the note (about 3 lines). **Ctrl+click** shows the whole note; Esc or a click outside closes it.
 - **Ctrl+L**: list of all highlights of the current file, with or without notes.
-  - Up/Down moves, **Enter** jumps (not click) and the panel closes.
-  - The cursor starts on the currently selected highlight; otherwise on the first highlight of the current page;
-    if that page has none, on the next one after it, else the last one.
+  - Up/Down moves; **Enter** or a click jumps and the panel closes.
+  - The cursor starts on the currently selected highlight; otherwise on the highlight nearest to what is on screen,
+    whether it comes before or after. PDF and EPUB alike.
 - PDF: standard annotations stored in the file, visible to other apps. Highlights made by other apps can be
   edited and deleted too.
 - EPUB: stored in a local database; the book file is not touched by highlights or notes.
