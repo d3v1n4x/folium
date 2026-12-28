@@ -24,7 +24,7 @@ interface PageView {
   turn: HTMLDivElement;
   canvas: HTMLCanvasElement;
   layer: HTMLDivElement | null;
-  /** The outline of the selected highlight. */
+  /** A box over each highlight: tinted when inverted, outlined when selected. */
   outline: HTMLDivElement;
   rendered: string;
 }
@@ -222,14 +222,16 @@ export class PdfView implements Viewer {
     const view = this.views.get(n);
     if (!view || !this.layout) return;
     const scale = this.layout.scales[n];
-    const mark = this.selected?.page === n ? this.shared.marks.get(n)?.find((m) => m.id === this.selected!.id) : undefined;
-    view.outline.replaceChildren(...(mark?.quads ?? []).map(([ulx, uly, urx, ury, llx, lly]) => {
+    const selected = this.selected?.page === n ? this.selected.id : undefined;
+    const marks = this.shared.marks.get(n) ?? [];
+    view.outline.replaceChildren(...marks.flatMap((mark) => mark.quads.map(([ulx, uly, urx, ury, llx, lly]) => {
       const box = document.createElement("div");
+      box.classList.toggle("selected", mark.id === selected);
       const width = Math.hypot(urx - ulx, ury - uly) * scale;
       const height = Math.hypot(llx - ulx, lly - uly) * scale;
-      box.style.cssText = `left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
+      box.style.cssText = `font-size:${height}px;left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
       return box;
-    }));
+    })));
   }
 
   /** The start of a note next to the pointer. */

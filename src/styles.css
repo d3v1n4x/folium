@@ -20,7 +20,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .inverted .page canvas { filter: invert(1); }
 .on-link, .on-link .text { cursor: pointer; }
 .outline { position: absolute; inset: 0; pointer-events: none; }
-.outline div { position: absolute; transform-origin: 0 0; outline: 2px solid #070; }
+.outline div { position: absolute; transform-origin: 0 0; }
+.outline .selected { outline: 2px solid #070; }
+/* Inversion turns the green of a highlight pink: give it a terminal green hue, keeping its lightness. */
+/* Wider than the quad, to cover the rounded ends; black and white pixels keep their colour. */
+.inverted .outline div { mix-blend-mode: color; }
+.inverted .outline div::before { content: ""; position: absolute; inset: 0 -0.3em; background: #0f0; }
 
 /* Books keep their own colours, on white like a PDF page, whatever the app's theme. */
 .epub { height: 100%; outline: none; background: #fff; color-scheme: light; }

@@ -78,7 +78,7 @@ async function settle(tab: Tab): Promise<boolean> {
   const view = pdfOf(tab);
   if (!view?.dirty) return true;
   const name = fileName(tab.path);
-  const answer = await ask(`Save changes to ${name}?`, ["Save", "Discard", "Cancel"], focusContent);
+  const answer = await ask(`Save changes to ${name}?`, ["Save", "Discard"], focusContent);
   if (answer === 0) return saveFile(view, name);
   return answer === 1;
 }
@@ -288,7 +288,7 @@ const commands: Command[] = [
   { title: "close", key: "Ctrl+KeyW", file: true, run: () => void closeTab() },
   { title: "close all", key: CLOSE_ALL, file: true, run: () => void closeAllTabs() },
   { title: "save", key: "Ctrl+KeyS", file: true, run: saveCurrent },
-  { key: "KeyA", file: true, pdf: true, run: () => pdf()?.highlight(false) },
+  { key: "KeyH", file: true, pdf: true, run: () => pdf()?.highlight(false) },
   { key: "KeyN", file: true, pdf: true, run: () => pdf()?.highlight(true) },
   { key: "KeyU", file: true, pdf: true, run: () => pdf()?.editNote() },
   { key: "KeyD", file: true, pdf: true, run: () => pdf()?.deleteSelected() },
