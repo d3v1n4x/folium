@@ -175,12 +175,8 @@ file is locked.
 - Highlights stay green when content is inverted (today they turn pink); inverted content shows terminal-style green.
 - The unsaved-changes box offers only Save and Discard; Esc cancels. The overwrite question for an externally changed
   file is unchanged.
-- Read-only PDF: H, N, U, D make no change and show a toast. Reading, hover and Ctrl+click on existing notes still work.
-
-**Done:** tests for retry after a lock is released (no new change in between, and after reopening) and for refusing
-changes to a read-only file.
-**User test:** lock, save, release, save; invert with highlights; close with changes (Save, Discard, Esc); try H, N, U,
-D on a read-only file.
+**Done:** tests for retry after a lock is released (no new change in between, and after reopening).
+**User test:** lock, save, release, save; invert with highlights; close with changes (Save, Discard, Esc).
 
 ## Slice 5: EPUB highlights and the Ctrl+L list. State: todo
 **Build:** same interactions on EPUB with CFI ranges stored in SQLite on Ctrl+S; match a file by content hash first, then

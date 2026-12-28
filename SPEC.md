@@ -60,10 +60,8 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
   A crash loses unsaved changes.
 - The same file open in two tabs shares its changes.
 - Writes are safe (temporary file, then replace).
-- Read-only file: changes that would be written into it (PDF highlights and notes, bookmarks) cannot be made at all;
-  trying shows a short message. EPUB highlights and notes are still allowed, as they do not touch the file.
-- Save refused (file locked, or made read-only after the changes): show an error and keep the changes in memory. A
-  later save succeeds once the cause is gone.
+- Locked or read-only file: show an error and keep the changes in memory. A later save succeeds once the cause is
+  gone.
 - File changed by another program while open: ask before overwriting.
 
 ## Table of contents / bookmarks (Ctrl+B)
