@@ -1,14 +1,166 @@
-use mupdf::{Document, Error};
+use std::{collections::HashMap, sync::mpsc, thread};
 
-pub fn page_count(path: &str) -> Result<i32, Error> {
-    Document::open(path)?.page_count()
+use mupdf::{Colorspace, Document, Matrix, TextPageFlags};
+use serde::Serialize;
+
+/// Upper bound for one rendered page, so a huge page or zoom cannot exhaust memory.
+const MAX_PIXELS: f32 = 32_000_000.0;
+
+pub struct Pdf {
+    doc: Document,
+}
+
+/// One line of text. `quads[i]` belongs to the i-th char of `text`: upper left, upper right and lower left
+/// corners as `[ulx, uly, urx, ury, llx, lly]`, in points from the page's top left.
+#[derive(Serialize)]
+pub struct Line {
+    pub text: String,
+    pub quads: Vec<[f32; 6]>,
+}
+
+impl Pdf {
+    pub fn open(path: &str) -> Result<Pdf, String> {
+        let doc = Document::open(path).map_err(|e| e.to_string())?;
+        if doc.needs_password().map_err(|e| e.to_string())? {
+            return Err("Password-protected PDF: not supported".into());
+        }
+        Ok(Pdf { doc })
+    }
+
+    /// Width and height of every page, in points.
+    pub fn page_sizes(&self) -> Result<Vec<[f32; 2]>, mupdf::Error> {
+        (0..self.doc.page_count()?)
+            .map(|i| {
+                let r = self.doc.load_page(i)?.bounds()?;
+                Ok([r.x1 - r.x0, r.y1 - r.y0])
+            })
+            .collect()
+    }
+
+    /// Renders a page to `[width: u32 LE][height: u32 LE][RGBA pixels]`.
+    pub fn render(&self, page: i32, scale: f32) -> Result<Vec<u8>, mupdf::Error> {
+        let page = self.doc.load_page(page)?;
+        let r = page.bounds()?;
+        let area = (r.x1 - r.x0) * (r.y1 - r.y0);
+        let scale = scale.min((MAX_PIXELS / area).sqrt());
+        let pix = page.to_pixmap(&Matrix::new_scale(scale, scale), &Colorspace::device_rgb(), false, true)?;
+        let (w, h) = (pix.width() as usize, pix.height() as usize);
+        let (stride, n) = (pix.stride() as usize, pix.n() as usize);
+        let mut out = vec![255u8; 8 + w * h * 4];
+        out[..4].copy_from_slice(&(w as u32).to_le_bytes());
+        out[4..8].copy_from_slice(&(h as u32).to_le_bytes());
+        for (dst, src) in out[8..].chunks_exact_mut(w * 4).zip(pix.samples().chunks(stride)) {
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(n)) {
+                d[..3].copy_from_slice(&s[..3]);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn text(&self, page: i32) -> Result<Vec<Line>, mupdf::Error> {
+        let page = self.doc.load_page(page)?;
+        let origin = page.bounds()?;
+        let text = page.to_text_page(TextPageFlags::CLIP)?;
+        let mut lines = Vec::new();
+        for block in text.blocks() {
+            for line in block.lines() {
+                let mut out = Line { text: String::new(), quads: Vec::new() };
+                for c in line.chars() {
+                    let Some(ch) = c.char() else { continue };
+                    let q = c.quad();
+                    out.text.push(ch);
+                    out.quads.push([
+                        q.ul.x - origin.x0,
+                        q.ul.y - origin.y0,
+                        q.ur.x - origin.x0,
+                        q.ur.y - origin.y0,
+                        q.ll.x - origin.x0,
+                        q.ll.y - origin.y0,
+                    ]);
+                }
+                if !out.quads.is_empty() {
+                    lines.push(out);
+                }
+            }
+        }
+        Ok(lines)
+    }
+}
+
+pub type Docs = HashMap<u32, Pdf>;
+type Job = Box<dyn FnOnce(&mut Docs) + Send>;
+
+/// MuPDF objects stay on one thread; everything else sends it jobs.
+#[derive(Clone)]
+pub struct PdfThread(mpsc::Sender<Job>);
+
+impl PdfThread {
+    pub fn spawn() -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        thread::spawn(move || {
+            let mut docs = Docs::new();
+            for job in rx {
+                job(&mut docs);
+            }
+        });
+        PdfThread(tx)
+    }
+
+    pub fn run(&self, job: impl FnOnce(&mut Docs) + Send + 'static) {
+        // The thread only ends when every sender is gone, so this cannot fail while we hold one.
+        let _ = self.0.send(Box::new(job));
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> String {
+        format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
     #[test]
-    fn counts_fixture_pages() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/two-pages.pdf");
-        assert_eq!(super::page_count(path).unwrap(), 2);
+    fn opens_and_sizes_pages() {
+        let sizes = Pdf::open(&fixture("two-pages.pdf")).unwrap().page_sizes().unwrap();
+        assert_eq!(sizes.len(), 2);
+        assert!(sizes.iter().all(|[w, h]| *w > 0.0 && *h > 0.0));
+    }
+
+    #[test]
+    fn render_size_follows_scale() {
+        let pdf = Pdf::open(&fixture("vietnamese.pdf")).unwrap();
+        let [w, h] = pdf.page_sizes().unwrap()[0];
+        let data = pdf.render(0, 2.0).unwrap();
+        let rw = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let rh = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+        assert!((rw as f32 - w * 2.0).abs() <= 1.0 && (rh as f32 - h * 2.0).abs() <= 1.0);
+        assert_eq!(data.len(), 8 + rw * rh * 4);
+        assert!(data[8..].chunks(4).any(|p| p[0] < 128), "the text must leave dark pixels");
+    }
+
+    #[test]
+    fn extracts_vietnamese_text_with_quads() {
+        let pdf = Pdf::open(&fixture("vietnamese.pdf")).unwrap();
+        let [w, h] = pdf.page_sizes().unwrap()[0];
+        let lines = pdf.text(0).unwrap();
+        assert!(lines.iter().any(|l| l.text.contains("Tiếng Việt có dấu")));
+        for line in &lines {
+            assert_eq!(line.text.chars().count(), line.quads.len());
+            assert!(line.quads.iter().all(|q| q[0] >= 0.0 && q[2] <= w && q[1] >= 0.0 && q[5] <= h));
+        }
+    }
+
+    #[test]
+    fn rejects_password_pdf() {
+        use mupdf::pdf::{Encryption, PdfDocument, PdfWriteOptions};
+        let path = std::env::temp_dir().join("folium-password-test.pdf");
+        let path = path.to_str().unwrap();
+        let mut options = PdfWriteOptions::default();
+        options.set_encryption(Encryption::Aes256).set_user_password("x").set_owner_password("y");
+        PdfDocument::open(&fixture("two-pages.pdf")).unwrap().save_with_options(path, options).unwrap();
+        let err = Pdf::open(path).err().unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(err.contains("not supported"));
     }
 }

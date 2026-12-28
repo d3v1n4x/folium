@@ -61,11 +61,16 @@ checklist, including pressing shortcuts with Unikey on.
 **Done:** app builds and opens an empty window; a cargo test reads a fixture PDF's page count through MuPDF.
 **User test:** run `npm run tauri dev`; an empty window appears.
 
-## Slice 1: read a PDF. State: todo
+## Slice 1: read a PDF. State: done
 **Build:** Ctrl+O; PDF thread; virtualized continuous scroll; text layer with selection and Ctrl+C; dark/light theme and
 font; browser accelerators off; "not supported" message for password PDFs; toast.
 **Measure:** page render + transfer time on a large PDF (hundreds of pages, image-heavy) and memory. Record numbers here
 and choose the pixel transfer method from them.
+**Measured** (release, 300 pages each a full-page 1240x1754 image, 1.2 GB; rendered at 1190x1684):
+open 12 ms; render about 85 ms; raw RGBA transfer about 70 ms; canvas upload 1-30 ms; PNG encoding alone about 215 ms,
+so pages are sent as raw RGBA. The first page read of a just-written file took 1.6 s (cold file). Private memory in
+dev after scrolling that file: about 530 MB across all processes.
+The dev profile builds `folium` with `opt-level = 3` (the pixel loop is too slow otherwise).
 **Done:** tests for open, page count, render size, character quads.
 **User test:** open a big PDF, scroll fast (no visible stutter or long blank pages), select and copy Vietnamese text,
 switch the Windows theme.

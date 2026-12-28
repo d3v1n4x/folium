@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { type Line, type Quad, textBetween, words } from "./text";
+
+const line = (text: string): Line => ({
+  text,
+  quads: [...text].map((_, i): Quad => [i, 0, i + 1, 0, i, 10]),
+});
+
+describe("words", () => {
+  it("splits after spaces and spans the quads of each word", () => {
+    expect(words(line("ab  c"))).toEqual([
+      { text: "ab  ", start: 0, quad: [0, 0, 4, 0, 0, 10] },
+      { text: "c", start: 4, quad: [4, 0, 5, 0, 4, 10] },
+    ]);
+  });
+
+  it("stretches each word to the start of the next", () => {
+    const gap = line("a b");
+    gap.quads[2] = [5, 0, 6, 0, 5, 10];
+    expect(words(gap)[0].quad).toEqual([0, 0, 5, 0, 0, 10]);
+  });
+
+  it("counts chars outside the BMP as one quad", () => {
+    expect(words(line("𝑥 y"))[1]).toEqual({ text: "y", start: 3, quad: [2, 0, 3, 0, 2, 10] });
+  });
+});
+
+describe("textBetween", () => {
+  const pages = new Map([[0, [line("một hai "), line("ba")]], [1, [line("bốn năm")]]]);
+
+  it("joins lines across pages", () => {
+    const text = textBetween(pages, { page: 0, line: 0, offset: 4 }, { page: 1, line: 0, offset: 3 });
+    expect(text).toBe("hai\nba\nbốn".normalize("NFC"));
+  });
+
+  it("normalizes to NFC", () => {
+    const decomposed = new Map([[0, [line("á".normalize("NFD"))]]]);
+    const text = textBetween(decomposed, { page: 0, line: 0, offset: 0 }, { page: 0, line: 0, offset: 2 });
+    expect(text).toBe("á".normalize("NFC"));
+  });
+});
