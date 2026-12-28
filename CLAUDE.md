@@ -21,4 +21,8 @@ Run `npm install` first.
 - Data lives in `%APPDATA%\folium`. Debug builds use `FOLIUM_DATA_DIR` instead when it is set: use it for automated
   runs so the real session is left alone.
 - Rust tests read files in `fixtures/` by name; put them back if a manual test moved or renamed them.
+- To drive the real app (dev builds only): start `npm run tauri dev` with `FOLIUM_DATA_DIR` set and
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, connect over CDP
+  (`http://127.0.0.1:9222/json`) and open files with `window.openPath(path)` / `window.openPaths(paths)`. The app is
+  single instance: a folium the user has open takes over the launch, so ask them to close it first.
 - MuPDF is AGPL-3.0: fine for personal use; distributing the app would require releasing the source.

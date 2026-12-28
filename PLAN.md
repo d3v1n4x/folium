@@ -136,6 +136,10 @@ theme from the list.
 session (position as CFI), internal links, external links (Ctrl+click, URL on hover), tab switcher, theme, palette; message for DRM
 books. Shift+arrows and rotation are PDF only.
 **Done:** tests for CFI position round-trip; a fixture with a `<script>` proves it does not run (check in the real app).
+**Notes:**
+- Open: `vendor/foliate-js` includes `vendor/pdfjs` (13 MB), not needed since MuPDF renders PDFs, but `view.js`
+  imports `./pdf.js` dynamically. Decide whether to drop it (the build must still pass) and record the choice in
+  `vendor/README.md`.
 **User test:** open a styled EPUB, resize narrow and wide (always two pages), turn pages, zoom, restart.
 
 ## Slice 4: PDF highlights, notes, saving. State: todo
