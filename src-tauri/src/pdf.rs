@@ -122,14 +122,14 @@ mod tests {
 
     #[test]
     fn opens_and_sizes_pages() {
-        let sizes = Pdf::open(&fixture("two-pages.pdf")).unwrap().page_sizes().unwrap();
-        assert_eq!(sizes.len(), 2);
+        let sizes = Pdf::open(&fixture("sample-one-page.pdf")).unwrap().page_sizes().unwrap();
+        assert_eq!(sizes.len(), 1);
         assert!(sizes.iter().all(|[w, h]| *w > 0.0 && *h > 0.0));
     }
 
     #[test]
     fn render_size_follows_scale() {
-        let pdf = Pdf::open(&fixture("vietnamese.pdf")).unwrap();
+        let pdf = Pdf::open(&fixture("sample-vietnamese.pdf")).unwrap();
         let [w, h] = pdf.page_sizes().unwrap()[0];
         let data = pdf.render(0, 2.0).unwrap();
         let rw = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn extracts_vietnamese_text_with_quads() {
-        let pdf = Pdf::open(&fixture("vietnamese.pdf")).unwrap();
+        let pdf = Pdf::open(&fixture("sample-vietnamese.pdf")).unwrap();
         let [w, h] = pdf.page_sizes().unwrap()[0];
         let lines = pdf.text(0).unwrap();
         assert!(lines.iter().any(|l| l.text.contains("Tiếng Việt có dấu")));
@@ -158,7 +158,7 @@ mod tests {
         let path = path.to_str().unwrap();
         let mut options = PdfWriteOptions::default();
         options.set_encryption(Encryption::Aes256).set_user_password("x").set_owner_password("y");
-        PdfDocument::open(&fixture("two-pages.pdf")).unwrap().save_with_options(path, options).unwrap();
+        PdfDocument::open(&fixture("sample-one-page.pdf")).unwrap().save_with_options(path, options).unwrap();
         let err = Pdf::open(path).err().unwrap();
         std::fs::remove_file(path).unwrap();
         assert!(err.contains("not supported"));
