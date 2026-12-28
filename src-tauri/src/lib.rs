@@ -3,6 +3,7 @@ pub mod epub;
 pub mod files;
 pub mod launch;
 pub mod pdf;
+pub mod window;
 
 use std::{
     collections::BTreeMap,
@@ -16,7 +17,7 @@ use std::{
 use db::{Db, Highlight, Place, Session};
 use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
-use tauri::{Emitter, Manager, State, WebviewWindowBuilder, http};
+use tauri::{Emitter, Manager, State, WebviewWindowBuilder, WindowEvent, http};
 
 #[derive(Serialize)]
 struct Opened {
@@ -323,12 +324,27 @@ pub fn run() {
         .setup(|app| {
             let dir = data_dir(app)?;
             std::fs::create_dir_all(&dir)?;
-            app.manage(Mutex::new(Db::open(&dir.join("folium.db"))?));
+            let db = Db::open(&dir.join("folium.db"))?;
+            let saved = db.frame().unwrap_or_default();
+            app.manage(Mutex::new(db));
             // The window is created here because only the builder can turn the browser shortcuts off.
             let config = app.config().app.windows[0].clone();
-            WebviewWindowBuilder::from_config(app.handle(), &config)?
+            // Hidden until it is where it was closed, so it does not jump there.
+            let main = WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .browser_accelerator_keys(false)
+                .visible(false)
                 .build()?;
+            window::show(&main, saved)?;
+            let closed = main.clone();
+            // Every way of closing asks first, so this comes before the window is gone.
+            main.on_window_event(move |event| {
+                if matches!(event, WindowEvent::CloseRequested { .. })
+                    && let Some(frame) = window::frame(&closed)
+                    && let Err(e) = with_db(&closed.state::<Mutex<Db>>(), |db| db.save_frame(&frame))
+                {
+                    eprintln!("window not saved: {e}");
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

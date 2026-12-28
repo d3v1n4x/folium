@@ -3,6 +3,8 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use serde::{Deserialize, Serialize};
 
+use crate::window::Frame;
+
 /// Where a file is being read. `part` is how far into `page` the top of the view is, as a fraction of its height;
 /// `x` is the horizontal scroll as a fraction of the content width; `rotation` counts quarter turns clockwise.
 /// An EPUB is placed by `cfi` instead of `page` and `part`.
@@ -203,6 +205,37 @@ impl Db {
         Ok(())
     }
 
+    /// The window as it was last closed.
+    pub fn frame(&self) -> Result<Option<Frame>> {
+        let setting = |key: &str| -> Result<Option<i32>> {
+            self.0.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+        };
+        let (Some(x), Some(y), Some(width), Some(height), Some(maximized)) = (
+            setting("window_x")?,
+            setting("window_y")?,
+            setting("window_width")?,
+            setting("window_height")?,
+            setting("window_maximized")?,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(Frame { x, y, width, height, maximized: maximized != 0 }))
+    }
+
+    pub fn save_frame(&mut self, frame: &Frame) -> Result<()> {
+        let tx = self.0.transaction()?;
+        for (key, value) in [
+            ("window_x", frame.x),
+            ("window_y", frame.y),
+            ("window_width", frame.width),
+            ("window_height", frame.height),
+            ("window_maximized", i32::from(frame.maximized)),
+        ] {
+            tx.execute("INSERT OR REPLACE INTO settings VALUES (?1, ?2)", params![key, value])?;
+        }
+        tx.commit()
+    }
+
     pub fn load(&self) -> Result<Session> {
         let tabs = self
             .0
@@ -245,6 +278,22 @@ mod tests {
         assert_eq!(db.place("b").unwrap(), Some(session.tabs[1].place.clone()));
         assert_eq!(db.place("c").unwrap(), None);
         drop(db);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn window_frame_round_trip() {
+        let file = std::env::temp_dir().join("folium-frame-test.db");
+        let _ = std::fs::remove_file(&file);
+        let mut db = Db::open(&file).unwrap();
+        assert_eq!(db.frame().unwrap(), None);
+        let first = Frame { x: -1200, y: 40, width: 900, height: 700, maximized: false };
+        db.save_frame(&first).unwrap();
+        let last = Frame { maximized: true, ..first };
+        db.save_frame(&last).unwrap();
+        db.save(&Session::default()).unwrap();
+        drop(db);
+        assert_eq!(Db::open(&file).unwrap().frame().unwrap(), Some(last));
         std::fs::remove_file(file).unwrap();
     }
 

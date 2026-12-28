@@ -323,7 +323,7 @@ check both tabs.
   after restoring the session and on each `launched` event, one batch at a time.
 - Files arriving while a question or the note editor is open wait until it closes; other boxes are closed.
 
-## Slice 13: remember the window. State: todo
+## Slice 13: remember the window. State: verified
 Depends on: 12.
 **Build:** SPEC "Open files and session", the window point. Store it with the rest of the data (debug runs must honour
 `FOLIUM_DATA_DIR`, so automated runs leave the real one alone). Closing while maximized or minimized must not lose the
@@ -332,3 +332,9 @@ normal size; no visible jump from the default size at startup. Finish with the r
 **Done:** tests for the stored state and the off-screen case; all tests pass; seen working in the real app (maximize,
 close, reopen; restore down gives the earlier size).
 **User test:** maximize, close, reopen; restore down; resize and move, close, reopen.
+**Notes:**
+- `window.rs`: the outer rectangle and the maximized state are kept in `settings` (`window_*`), saved on every close
+  request and applied while the window is still hidden. Win32 is read directly: size events also arrive mid-maximize,
+  and the window placement alone has a snapped window's size from before snapping.
+- Out of reach means no grabbable part of the title bar is on a work area; the window is then centred on the primary
+  screen.
