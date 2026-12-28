@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="200" fill="#000"/>
+  <!-- A leaf (folium), its midrib doubling as the gutter of a book. -->
+  <path d="M832 160C432 160 192 376 192 640C192 744 232 824 232 824C232 824 312 864 416 864C680 864 832 560 832 160Z" fill="#6f6"/>
+  <path d="M144 912L640 384" stroke="#000" stroke-width="72" stroke-linecap="round" fill="none"/>
+  <path d="M144 912L240 810" stroke="#6f6" stroke-width="72" stroke-linecap="round" fill="none"/>
+</svg>

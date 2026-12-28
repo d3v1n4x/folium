@@ -251,8 +251,19 @@ starts on a pile.
 - Pointer moves and clicks inside an EPUB page are forwarded to the app, in window coordinates.
 **User test:** toggle it, let it pile up, blow, sweep, roll and throw; select text while it snows.
 
-## Slice 9: release. State: todo
+## Slice 9: release. State: done
 **Build:** release profile tuned for size and speed (LTO, strip), portable exe, app icon. Measure cold start, idle and
 loaded memory, exe size; record here and fix obvious outliers.
 **Done:** all tests pass; release exe runs from a plain folder.
+**Measured** (release build; CPU as % of one core, private memory of all 7 processes; warm disk, not after a reboot):
+- Exe 14.2 MiB, no VC++ runtime DLL needed.
+- Start to first content: empty 0.86 s first run, 0.41 s after; small PDF 0.41 s; 218 MB PDF 0.6 s; EPUB 0.88 s.
+- Memory: empty 173 MB, small PDF 208 MB, EPUB 168 MB, 218 MB PDF 451 MB (the file is held in RAM), 698 MB after
+  scrolling all of it (probably MuPDF's cache, default limit 256 MB; not verified).
+- Idle CPU: PDF about 1%, EPUB 0.6%, rain (no file open) about 9%.
+**Notes:**
+- The release profile was already tuned (LTO, one codegen unit, strip, panic abort); nothing changed.
+- Icon source: `src-tauri/icons/icon.svg`, regenerate with `npm run tauri icon -- src-tauri/icons/icon.svg` (then delete
+  the android, ios and `64x64.png` output).
+- The built exe is copied to `release/folium.exe` (not committed).
 **User test:** daily-use pass over every SPEC section with the release exe.

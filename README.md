@@ -2,7 +2,7 @@
 
 A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no sync, no cloud.
 
-**Status:** in development. The release build is still to do (see [PLAN.md](PLAN.md)).
+**Status:** complete. Build the portable exe with `npm run tauri build -- --no-bundle`.
 
 ## Features
 - PDF with continuous scroll, EPUB always as two pages
