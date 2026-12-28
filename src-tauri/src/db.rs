@@ -42,7 +42,10 @@ pub struct Session {
     pub invert: bool,
     /// 0 follows Windows, 1 dark, 2 light.
     pub theme: u8,
-    pub snow: bool,
+    /// The snow or rain effect is on.
+    pub weather: bool,
+    /// The chosen effect is rain, not snow.
+    pub raindrops: bool,
 }
 
 impl Session {
@@ -189,7 +192,8 @@ impl Db {
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('active', ?1)", [session.active as i64])?;
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('invert', ?1)", [session.invert])?;
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('theme', ?1)", [session.theme])?;
-        tx.execute("INSERT OR REPLACE INTO settings VALUES ('snow', ?1)", [session.snow])?;
+        tx.execute("INSERT OR REPLACE INTO settings VALUES ('weather', ?1)", [session.weather])?;
+        tx.execute("INSERT OR REPLACE INTO settings VALUES ('raindrops', ?1)", [session.raindrops])?;
         tx.commit()?;
         // The active tab goes last, so it wins when the same file is open twice.
         let active = session.tabs.get(session.active);
@@ -214,7 +218,8 @@ impl Db {
             active: setting("active")? as usize,
             invert: setting("invert")? != 0,
             theme: setting("theme")? as u8,
-            snow: setting("snow")? != 0,
+            weather: setting("weather")? != 0,
+            raindrops: setting("raindrops")? != 0,
         })
     }
 }
@@ -232,7 +237,7 @@ mod tests {
     fn session_round_trip() {
         let file = std::env::temp_dir().join("folium-session-test.db");
         let _ = std::fs::remove_file(&file);
-        let session = Session { tabs: vec![tab("a", 3), tab("b", 0), tab("a", 9)], active: 0, invert: true, theme: 2, snow: true };
+        let session = Session { tabs: vec![tab("a", 3), tab("b", 0), tab("a", 9)], active: 0, invert: true, theme: 2, weather: true, raindrops: true };
         Db::open(&file).unwrap().save(&session).unwrap();
         let db = Db::open(&file).unwrap();
         assert_eq!(db.load().unwrap(), session);
@@ -255,7 +260,8 @@ mod tests {
                  CREATE TABLE settings (key TEXT PRIMARY KEY, value INTEGER);
                  INSERT INTO positions VALUES ('a', 4, 0.5, 2.0);
                  INSERT INTO session VALUES (0, 'a', 4, 0.5, 2.0);
-                 INSERT INTO settings VALUES ('invert', 1);",
+                 INSERT INTO settings VALUES ('invert', 1);
+                 INSERT INTO settings VALUES ('snow', 1);",
             )
             .unwrap();
         let old = Place { page: 4, part: 0.5, x: 0.0, zoom: 2.0, rotation: 0, cfi: None };
@@ -264,6 +270,7 @@ mod tests {
             let session = db.load().unwrap();
             assert_eq!(session.tabs, [Tab { path: "a".into(), place: old.clone() }]);
             assert!(session.invert);
+            assert!(!session.weather, "the old snow setting is ignored: the effect starts off");
             assert_eq!(db.place("a").unwrap(), Some(old.clone()));
         }
         std::fs::remove_file(file).unwrap();

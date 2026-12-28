@@ -47,10 +47,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 ::selection { background: rgb(0 140 255); color: transparent; }
 
 .rain { position: fixed; inset: 0; }
-.snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; }
-/* The snow toggle. Under the boxes, so the search box covers it. */
-.flake { position: fixed; top: 8px; right: 20px; z-index: 3; font-size: 16px; color: #7f9cbc; opacity: 0.35; cursor: pointer; }
-.flake:hover, .flake.on { opacity: 0.8; }
+/* Snow or raindrops; .rain is the Matrix one. */
+.weather { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 6; pointer-events: none; }
 
 .box {
   position: fixed; top: 15%; left: 50%; transform: translateX(-50%); z-index: 5;
@@ -73,6 +71,18 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   background: none; color: inherit; font: inherit;
 }
 .box.note { max-height: 60vh; overflow: auto; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* The effect box: a slide switch, then the choices with a dot on the current one. */
+.box.switch { width: 220px; }
+.box.switch li { align-items: center; }
+.box.switch li[hidden] { display: none; }
+.box.switch li[role="radio"] i::after { content: "\25CB"; font-style: normal; }
+.box.switch li[role="radio"][aria-checked="true"] i::after { content: "\25CF"; }
+.box.switch li[role="switch"] i { position: relative; width: 26px; height: 12px; border: 1px solid; border-radius: 7px; }
+.box.switch li[role="switch"] i::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%;
+  background: currentColor; opacity: 0.5; transition: translate 0.15s;
+}
+.box.switch li[role="switch"][aria-checked="true"] i::after { translate: 14px 0; opacity: 1; }
 /* The first lines of a hovered note. */
 .tip {
   position: fixed; z-index: 4; max-width: 360px; padding: 4px 10px; pointer-events: none;

@@ -10,8 +10,6 @@ const BREEZE = 0.9;
 const MAX_PUSH = 110;
 /** Time in which a push fades to about a third. */
 const SETTLE = 0.8;
-/** Window width that gets one new particle a second. */
-const WIDTH_PER_SECOND = 450;
 
 export interface Point { x: number; y: number }
 
@@ -29,13 +27,32 @@ export interface Particle extends Point {
   vy: number;
 }
 
+/** What tells one kind of weather from another in its motion. */
+export interface Fall {
+  /** Speed of the farthest particles, and how much faster the nearest are. */
+  speed: number;
+  extra: number;
+  /** Speed of the sway from side to side. */
+  sway: number;
+  /** Window width that gets one new particle a second. */
+  widthPerSecond: number;
+}
+
+export const SNOWFALL: Fall = { speed: 22, extra: 24, sway: 9, widthPerSecond: 450 };
+/** Ten times as fast and straight down; arriving more often keeps about as few on screen. */
+export const RAINFALL: Fall = { speed: 260, extra: 160, sway: 0, widthPerSecond: 75 };
+
 export class Drift {
   particles: Particle[] = [];
   private time = 0;
   /** Arrivals still to wait for before the next particle. */
   private due = 0;
 
-  constructor(private readonly random: () => number = Math.random) {}
+  constructor(
+    private readonly random: () => number = Math.random,
+    /** Change it only along with `clear`. */
+    public fall: Fall = SNOWFALL,
+  ) {}
 
   clear() {
     this.particles = [];
@@ -45,17 +62,18 @@ export class Drift {
 
   /** Lets new particles in above the window, moves all, and drops those that left at the bottom. */
   step(dt: number, width: number, height: number) {
+    const { speed, extra, sway, widthPerSecond } = this.fall;
     this.time += dt;
     // Random gaps under a slowly swelling rate, so they never come as a wave or in step.
     const swell = 1 + 0.6 * Math.sin(this.time * 0.35) * Math.sin(this.time * 0.11 + 1);
-    for (this.due -= (dt * swell * width) / WIDTH_PER_SECOND; this.due <= 0; this.due -= Math.log(1 - this.random())) {
+    for (this.due -= (dt * swell * width) / widthPerSecond; this.due <= 0; this.due -= Math.log(1 - this.random())) {
       this.spawn(width);
     }
     const fade = Math.exp(-dt / SETTLE);
     const span = width + 2 * MARGIN;
     this.particles = this.particles.filter((p) => {
-      p.x += (p.vx + Math.sin(this.time * 0.9 + p.phase) * 9) * dt;
-      p.y += (22 + 24 * p.depth + p.vy) * dt;
+      p.x += (p.vx + Math.sin(this.time * 0.9 + p.phase) * sway) * dt;
+      p.y += (speed + extra * p.depth + p.vy) * dt;
       p.x = ((((p.x + MARGIN) % span) + span) % span) - MARGIN;
       p.angle += p.spin * dt;
       p.vx *= fade;

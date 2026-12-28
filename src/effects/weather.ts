@@ -1,24 +1,28 @@
-import { Drift, type Point } from "./drift";
+import { Drift, type Point, RAINFALL, SNOWFALL } from "./drift";
+import { raindrop } from "./raindrop";
 import { SHAPES, SIZES, snowflakes } from "./snowflake";
 
 /** A pointer that was still, or away, for longer than this starts a new sweep. */
 const SWEEP_GAP_MS = 150;
 
-/** "paused" keeps the snow but runs nothing; "off" forgets it. */
-export type SnowState = "off" | "paused" | "on";
+/** "paused" keeps what is falling but runs nothing; "off" forgets it. */
+export type WeatherState = "off" | "paused" | "on";
+/** What falls. Not to be taken for the Matrix rain of `rain.ts`. */
+export type Weather = "snow" | "rain";
 
 /**
- * Snow falling over the whole window. The canvas lets the pointer through and nothing is ever taken from it; the
+ * Snow or raindrops falling over the whole window. The canvas lets the pointer through and nothing is ever taken from it; the
  * caller passes pointer moves on, which stir a light breeze.
  */
-export function createSnow(parent: HTMLElement) {
+export function createWeather(parent: HTMLElement) {
   const canvas = document.createElement("canvas");
-  canvas.className = "snow";
+  canvas.className = "weather";
   const g = canvas.getContext("2d")!;
   const drift = new Drift();
   let sprites: HTMLCanvasElement[][] = [];
   let spritesRatio = 0;
-  let state: SnowState = "off";
+  let state: WeatherState = "off";
+  let kind: Weather = "snow";
   let frame = 0;
   let last = 0;
   let pointer: (Point & { at: number }) | null = null;
@@ -31,9 +35,13 @@ export function createSnow(parent: HTMLElement) {
       canvas.width = width;
       canvas.height = height;
     }
-    if (spritesRatio !== ratio) sprites = snowflakes((spritesRatio = ratio));
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, width, height);
+    if (kind === "rain") {
+      for (const drop of drift.particles) raindrop(g, drop, drift.fall, ratio);
+      return;
+    }
+    if (spritesRatio !== ratio) sprites = snowflakes((spritesRatio = ratio));
     g.globalAlpha = 0.9;
     for (const { x, y, angle, depth, shape } of drift.particles) {
       const i = Math.min(SIZES.length - 1, Math.floor(depth * SIZES.length));
@@ -62,8 +70,16 @@ export function createSnow(parent: HTMLElement) {
   document.addEventListener("visibilitychange", run);
 
   return {
-    set(next: SnowState) {
-      if (next === state) return;
+    set(next: WeatherState, weather: Weather) {
+      if (next === state && weather === kind) return;
+      if (weather !== kind) {
+        // The other weather starts afresh, from above.
+        kind = weather;
+        drift.fall = weather === "rain" ? RAINFALL : SNOWFALL;
+        drift.clear();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, canvas.width, canvas.height);
+      }
       state = next;
       pointer = null;
       if (state === "off") {

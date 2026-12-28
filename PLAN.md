@@ -292,7 +292,7 @@ fill the screen at once; `npm test`, `npm run build`, `cargo test` pass; seen wo
 - Single instance goes by the app identifier: with the user's folium open, `npm run tauri dev -- --config <json with
   another identifier>` runs a separate instance.
 
-## Slice 11: rain and the effect command. State: todo
+## Slice 11: rain and the effect command. State: verified
 Depends on: 10.
 **Build:** the rest of SPEC "Weather effects": rain (same engine as snow), the `effect` command and its box with the
 slide switch, removal of the flake button and `snow` command. Store on/off and the chosen effect in settings (the old
@@ -301,6 +301,11 @@ slide switch, removal of the flake button and `snow` command. Store on/off and t
 **Done:** session round-trip test with both settings; tests for the box (options only while on, keys, click); all tests
 and build pass; seen working in the real app in a PDF and an EPUB, both themes.
 **User test:** Shift Shift, `effect`, slide on, switch snow/rain, sweep the mouse, restart the app, slide off.
+**Notes:**
+- The falling effect is called "weather" in the code (`effects/weather.ts`); `effects/rain.ts` stays the Matrix rain.
+  Raindrops are drawn by `effects/raindrop.ts`, their motion is `RAINFALL` in `drift.ts`.
+- Session fields and settings: `weather` (on) and `raindrops` (rain rather than snow).
+- The box is `openSwitch` in `palette.ts`. The cursor starts on the switch; `effect` is listed with no file open too.
 
 ## Slice 12: open files from Windows. State: todo
 Depends on: 11.

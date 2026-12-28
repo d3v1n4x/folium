@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Drift, MARGIN, type Particle, REACH } from "./drift";
+import { Drift, MARGIN, type Particle, RAINFALL, REACH, SNOWFALL } from "./drift";
 
 /** The same numbers on every run. */
 function seeded(seed = 1) {
@@ -58,6 +58,22 @@ describe("Drift", () => {
     expect(drift.particles).toHaveLength(1);
     expect(drift.particles[0].y).toBeGreaterThan(115);
     expect(drift.particles[0].y).toBeLessThan(150);
+  });
+
+  it("lets rain fall straight and much faster than snow, about as sparse", () => {
+    const drop = flake(100, 100);
+    const rain = holding(drop);
+    rain.fall = RAINFALL;
+    run(rain, 1);
+    expect(drop.x).toBe(100);
+    expect(drop.y - 100).toBeGreaterThan(5 * (SNOWFALL.speed + SNOWFALL.extra));
+
+    const shower = new Drift(seeded(), RAINFALL);
+    run(shower, 0.25);
+    expect(shower.particles.length).toBeLessThan(10);
+    run(shower, 30);
+    expect(shower.particles.length).toBeGreaterThan(10);
+    expect(shower.particles.length).toBeLessThan(100);
   });
 
   it("pushes only what is near the pointer's path, the way of the sweep", () => {

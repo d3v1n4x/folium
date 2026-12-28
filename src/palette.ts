@@ -162,6 +162,74 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
   el.focus();
 }
 
+/**
+ * A slide switch and, while it is on, the choices with the current one marked. It stays open after a change: Up/Down
+ * moves, Enter or a click applies, Left/Right slides the switch.
+ */
+export function openSwitch(
+  title: string,
+  choices: string[],
+  on: boolean,
+  chosen: number,
+  onChange: (on: boolean, chosen: number) => void,
+  onClose: () => void,
+) {
+  const el = frame(onClose);
+  el.classList.add("switch");
+  const list = document.createElement("ul");
+  el.append(list);
+  const rows = [title, ...choices].map((text, i) => {
+    const row = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = text;
+    row.append(label, document.createElement("i"));
+    row.setAttribute("role", i ? "radio" : "switch");
+    row.addEventListener("click", () => {
+      selected = i;
+      apply();
+    });
+    list.append(row);
+    return row;
+  });
+  let selected = 0; // the switch, so that Enter right away slides it
+
+  const render = () => {
+    if (!on) selected = 0;
+    rows.forEach((row, i) => {
+      row.hidden = i > 0 && !on;
+      row.classList.toggle("selected", i === selected);
+      row.setAttribute("aria-checked", String(i ? i - 1 === chosen : on));
+    });
+  };
+  const set = (nextOn: boolean, nextChosen: number) => {
+    if (nextOn === on && nextChosen === chosen) return render();
+    on = nextOn;
+    chosen = nextChosen;
+    render();
+    onChange(on, chosen);
+  };
+  const apply = () => (selected ? set(on, selected - 1) : set(!on, chosen));
+  const move = (step: number) => {
+    const count = on ? rows.length : 1;
+    selected = (selected + step + count) % count;
+    render();
+  };
+
+  el.tabIndex = -1;
+  el.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.code === "ArrowDown") move(1);
+    else if (e.code === "ArrowUp") move(-1);
+    else if (e.code === "ArrowLeft") set(false, chosen);
+    else if (e.code === "ArrowRight") set(true, chosen);
+    else if (e.code === "Enter" || e.code === "NumpadEnter") apply();
+    else if (e.code === "Escape") closeBox();
+  });
+  render();
+  el.focus();
+}
+
 /** A list walked with Up/Down and picked with Enter or a click; Esc closes it. */
 export function openList(items: Item[], start: number, onClose: () => void) {
   const el = frame(onClose);
