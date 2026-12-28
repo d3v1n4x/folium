@@ -9,8 +9,8 @@ use std::{
     },
 };
 
-use db::{Db, Place, Session};
-use pdf::{Docs, Line, Link, Mark, Pdf, PdfThread};
+use db::{Db, Highlight, Place, Session};
+use pdf::{Docs, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
 use tauri::{Manager, State, WebviewWindowBuilder, http};
 
@@ -60,6 +60,33 @@ async fn page_marks(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Ve
         docs.get(&id).ok_or("closed")?.marks(page).map_err(|e| e.to_string())
     })
     .await
+}
+
+#[tauri::command]
+async fn highlight_list(pdfs: State<'_, PdfThread>, id: u32) -> Result<Vec<Listed>, String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get(&id).ok_or("closed")?.list().map_err(|e| e.to_string())).await
+}
+
+#[derive(Serialize)]
+struct Book {
+    hash: String,
+    highlights: Vec<Highlight>,
+}
+
+#[tauri::command]
+async fn book_highlights(db: State<'_, Mutex<Db>>, path: String) -> Result<Book, String> {
+    let file = path.clone();
+    let hash = tauri::async_runtime::spawn_blocking(move || std::fs::read(file).map(|b| db::content_hash(&b)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let highlights = with_db(&db, |db| db.highlights(&hash, &path))?;
+    Ok(Book { hash, highlights })
+}
+
+#[tauri::command]
+fn save_highlights(db: State<Mutex<Db>>, hash: String, path: String, highlights: Vec<Highlight>) -> Result<(), String> {
+    with_db(&db, |db| db.save_highlights(&hash, &path, &highlights))
 }
 
 #[tauri::command]
@@ -238,7 +265,10 @@ pub fn run() {
             file_place,
             remember_place,
             open_link,
-            read_file
+            read_file,
+            highlight_list,
+            book_highlights,
+            save_highlights
         ])
         .setup(|app| {
             let dir = data_dir(app)?;

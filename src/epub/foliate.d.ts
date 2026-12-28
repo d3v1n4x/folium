@@ -5,12 +5,15 @@ declare module "*foliate-js/epub.js" {
     linear?: string;
     cfi: string;
     resolveHref(href: string): string;
+    createDocument(): Promise<Document>;
   }
+  export interface TocItem { label: string; href?: string; subitems?: TocItem[] | null }
   export class EPUB {
     constructor(loader: object);
     init(): Promise<EPUB>;
     sections: Section[];
     dir?: string;
+    toc?: TocItem[] | null;
     transformTarget: EventTarget;
     resolveCFI(cfi: string): Anchor;
     resolveHref(href: string): Anchor | null;
@@ -21,6 +24,15 @@ declare module "*foliate-js/epub.js" {
 declare module "*foliate-js/epubcfi.js" {
   export function fromRange(range: Range): string;
   export function joinIndir(...parts: string[]): string;
+  export function compare(a: string, b: string): number;
+  export function collapse(cfi: string, toEnd?: boolean): string;
+}
+declare module "*foliate-js/overlayer.js" {
+  export class Overlayer {
+    add(key: number, range: Range, draw: (rects: Iterable<DOMRect>, options?: { selected?: boolean }) => SVGElement, options?: object): void;
+    remove(key: number): void;
+    hitTest(point: { x: number; y: number }): [number?, Range?];
+  }
 }
 declare module "*foliate-js/vendor/zip.js" {
   interface Entry {

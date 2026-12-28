@@ -65,6 +65,20 @@ impl Session {
     }
 }
 
+/// A highlight of an EPUB: the range as a CFI, the text it covers and its note.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Highlight {
+    pub cfi: String,
+    pub text: String,
+    pub note: String,
+}
+
+/// FNV-1a, which unlike the standard hasher stays the same from one build to the next.
+pub fn content_hash(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    format!("{hash:016x}")
+}
+
 pub struct Db(Connection);
 
 impl Db {
@@ -95,7 +109,57 @@ impl Db {
             tx.execute_batch("PRAGMA user_version = 2")?;
             tx.commit()?;
         }
+        if version < 3 {
+            let tx = db.transaction()?;
+            tx.execute_batch(
+                "CREATE TABLE books (id INTEGER PRIMARY KEY, hash TEXT, path TEXT);
+                 CREATE TABLE highlights (book INTEGER, cfi TEXT, text TEXT, note TEXT);
+                 PRAGMA user_version = 3;",
+            )?;
+            tx.commit()?;
+        }
         Ok(Db(db))
+    }
+
+    /// The stored book with this content, preferably at this path; otherwise the one at this path.
+    fn book(&self, hash: &str, path: &str) -> Result<Option<i64>> {
+        self.0
+            .query_row(
+                "SELECT id FROM books WHERE hash = ?1 OR path = ?2 COLLATE NOCASE
+                 ORDER BY hash = ?1 DESC, path = ?2 COLLATE NOCASE DESC, id DESC LIMIT 1",
+                [hash, path],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    pub fn highlights(&self, hash: &str, path: &str) -> Result<Vec<Highlight>> {
+        let Some(book) = self.book(hash, path)? else { return Ok(Vec::new()) };
+        self.0
+            .prepare("SELECT cfi, text, note FROM highlights WHERE book = ?1 ORDER BY rowid")?
+            .query_map([book], |r| Ok(Highlight { cfi: r.get(0)?, text: r.get(1)?, note: r.get(2)? }))?
+            .collect()
+    }
+
+    /// Replaces the highlights of a book and remembers its current content and path.
+    pub fn save_highlights(&mut self, hash: &str, path: &str, highlights: &[Highlight]) -> Result<()> {
+        let found = self.book(hash, path)?;
+        let tx = self.0.transaction()?;
+        let book = match found {
+            Some(id) => {
+                tx.execute("UPDATE books SET hash = ?2, path = ?3 WHERE id = ?1", params![id, hash, path])?;
+                id
+            }
+            None => {
+                tx.execute("INSERT INTO books (hash, path) VALUES (?1, ?2)", [hash, path])?;
+                tx.last_insert_rowid()
+            }
+        };
+        tx.execute("DELETE FROM highlights WHERE book = ?1", [book])?;
+        for Highlight { cfi, text, note } in highlights {
+            tx.execute("INSERT INTO highlights VALUES (?1, ?2, ?3, ?4)", params![book, cfi, text, note])?;
+        }
+        tx.commit()
     }
 
     pub fn place(&self, path: &str) -> Result<Option<Place>> {
@@ -199,6 +263,30 @@ mod tests {
             assert!(session.invert);
             assert_eq!(db.place("a").unwrap(), Some(old.clone()));
         }
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn highlights_follow_a_renamed_or_changed_book() {
+        let file = std::env::temp_dir().join("folium-highlights-test.db");
+        let _ = std::fs::remove_file(&file);
+        let mark = |note: &str| Highlight { cfi: "epubcfi(/6/4!/4,/1:0,/1:4)".into(), text: "Việt".into(), note: note.into() };
+        let (one, two) = (content_hash(b"one"), content_hash(b"two"));
+        assert_ne!(one, two);
+        let mut db = Db::open(&file).unwrap();
+        db.save_highlights(&one, "C:\\a.epub", &[mark("x"), mark("y")]).unwrap();
+        drop(db);
+        let mut db = Db::open(&file).unwrap();
+        assert_eq!(db.highlights(&one, "C:\\a.epub").unwrap(), [mark("x"), mark("y")]);
+        assert_eq!(db.highlights(&one, "D:\\moved.epub").unwrap().len(), 2, "renamed: found by content");
+        assert_eq!(db.highlights(&two, "c:\\A.epub").unwrap().len(), 2, "changed: found by path");
+        assert!(db.highlights(&two, "D:\\b.epub").unwrap().is_empty());
+        // A save after a move updates both.
+        db.save_highlights(&one, "D:\\moved.epub", &[mark("z")]).unwrap();
+        db.save_highlights(&two, "D:\\moved.epub", &[mark("z")]).unwrap();
+        assert_eq!(db.highlights(&two, "E:\\c.epub").unwrap(), [mark("z")]);
+        assert!(db.highlights(&one, "C:\\a.epub").unwrap().is_empty());
+        drop(db);
         std::fs::remove_file(file).unwrap();
     }
 

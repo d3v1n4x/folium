@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { showAddress } from "../address";
+import { type Highlights, hidePreview, showPreview, startCursor } from "../annotations";
 import { History } from "../history";
 import { openEditor, openNote } from "../palette";
 import type { Place, Viewer } from "../viewer";
@@ -9,6 +10,7 @@ import { inQuad, type Line, type Position, type Quad, quadsBetween, textBetween,
 interface Opened { id: number; pages: [number, number][] }
 interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
 interface Mark { id: number; quads: Quad[]; note: string }
+interface Listed { page: number; id: number; top: number; text: string; note: string }
 /** What the tabs on one document share: its highlights and whether they are saved. */
 interface Shared {
   refs: number;
@@ -41,7 +43,6 @@ export class PdfView implements Viewer {
   static onDirty = () => {};
   private readonly shared: Shared;
   private selected?: { page: number; id: number };
-  private readonly tip = document.createElement("div");
   readonly el = document.createElement("div");
   private readonly content = document.createElement("div");
   private readonly views = new Map<number, PageView>();
@@ -65,7 +66,6 @@ export class PdfView implements Viewer {
     this.shared = docs.get(doc.id) ?? { refs: 0, dirty: false, marks: new Map(), versions: new Map() };
     this.shared.refs++;
     docs.set(doc.id, this.shared);
-    this.tip.className = "tip";
     this.el.className = "scroll";
     this.el.tabIndex = -1;
     this.content.className = "pages";
@@ -73,7 +73,7 @@ export class PdfView implements Viewer {
     this.el.addEventListener("scroll", () => {
       if (this.layout) this.track();
       showAddress(); // the link may have moved away from the pointer
-      this.tip.remove();
+      hidePreview();
       this.schedule();
       this.onMove();
     });
@@ -81,11 +81,11 @@ export class PdfView implements Viewer {
       const link = e.buttons === 0 ? this.linkAt(e) : undefined;
       this.el.classList.toggle("on-link", link !== undefined);
       showAddress(link?.url);
-      this.preview(e.buttons === 0 ? this.markAt(e)?.mark.note : undefined, e);
+      showPreview(e.buttons === 0 ? this.markAt(e)?.mark.note : undefined, e.clientX, e.clientY);
     });
     this.el.addEventListener("mouseleave", () => {
       showAddress();
-      this.tip.remove();
+      hidePreview();
     });
     this.el.addEventListener("click", (e) => {
       if (!getSelection()!.isCollapsed) return;
@@ -93,7 +93,7 @@ export class PdfView implements Viewer {
       const hit = this.markAt(e);
       this.select(hit && { page: hit.page, id: hit.mark.id });
       if (e.ctrlKey && hit?.mark.note && !link?.url) {
-        this.tip.remove();
+        hidePreview();
         openNote(hit.mark.note, () => this.el.focus());
       } else if (!link) return;
       else if (link.url === null) this.follow(link);
@@ -123,7 +123,7 @@ export class PdfView implements Viewer {
     this.resize.disconnect();
     this.el.remove();
     showAddress();
-    this.tip.remove();
+    hidePreview();
     this.content.replaceChildren();
     this.views.clear();
     this.layout = undefined;
@@ -152,6 +152,26 @@ export class PdfView implements Viewer {
       // Saving reloads the document, even when the file could not be replaced.
       for (const n of this.shared.marks.keys()) await this.loadMarks(n);
     }
+  }
+
+  async highlights(): Promise<Highlights> {
+    const list = await invoke<Listed[]>("highlight_list", { id: this.doc.id });
+    const rows = list.map(({ page, text, note, top }) => ({
+      where: `p. ${page + 1}`,
+      text: text.normalize("NFC"),
+      note,
+      go: () => this.reveal(page, top),
+    }));
+    const selected = list.findIndex((m) => m.page === this.selected?.page && m.id === this.selected.id);
+    return { rows, start: startCursor(selected, list.map((m) => Math.sign(m.page - this.page))) };
+  }
+
+  /** Jumps so that a point of a page, `top` points down, is a quarter down the window. */
+  private reveal(page: number, top: number) {
+    if (!this.layout) return;
+    // On a turned page that height is not a vertical position any more: go to the top of the page.
+    const offset = this.rotation === 0 ? top * this.layout.scales[page] - this.el.clientHeight / 4 : 0;
+    this.jump(page, Math.max(0, offset) / (this.layout.boxes[page].height + GAP));
   }
 
   /** Highlights the selected text, after asking for its note when wanted. */
@@ -184,7 +204,7 @@ export class PdfView implements Viewer {
     const at = this.selected;
     if (!at) return;
     this.select(undefined);
-    this.tip.remove();
+    hidePreview();
     void this.change(at.page, "delete_highlight", { mark: at.id });
   }
 
@@ -232,16 +252,6 @@ export class PdfView implements Viewer {
       box.style.cssText = `font-size:${height}px;left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
       return box;
     })));
-  }
-
-  /** The start of a note next to the pointer. */
-  private preview(note: string | undefined, e: MouseEvent) {
-    if (!note) return this.tip.remove();
-    this.tip.textContent = note;
-    document.body.append(this.tip);
-    const { width, height } = this.tip.getBoundingClientRect();
-    this.tip.style.left = `${Math.max(0, Math.min(e.clientX + 12, innerWidth - width))}px`;
-    this.tip.style.top = `${e.clientY + 16 + height > innerHeight ? e.clientY - 12 - height : e.clientY + 16}px`;
   }
 
   place(): Place {

@@ -42,6 +42,32 @@ pub struct Mark {
     pub note: String,
 }
 
+/// A row of the highlight list; `top` is in points from the page's top.
+#[derive(Serialize)]
+pub struct Listed {
+    pub page: i32,
+    pub id: i32,
+    pub top: f32,
+    pub text: String,
+    pub note: String,
+}
+
+/// The characters whose middle lies inside one of the quads.
+fn covered(lines: &[Line], quads: &[[f32; 6]]) -> String {
+    let mut out = String::new();
+    for &[ulx, uly, urx, ury, llx, lly] in quads {
+        let (xs, ys) = ([ulx, urx, llx, urx + llx - ulx], [uly, ury, lly, ury + lly - uly]);
+        let inside = |v: f32, all: [f32; 4]| all.iter().any(|&a| a <= v) && all.iter().any(|&a| a >= v);
+        for line in lines {
+            out.extend(line.text.chars().zip(&line.quads).filter_map(|(c, q)| {
+                (inside((q[2] + q[4]) / 2.0, xs) && inside((q[3] + q[5]) / 2.0, ys)).then_some(c)
+            }));
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn hash(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     hasher.write(bytes);
@@ -134,6 +160,28 @@ impl Pdf {
             });
         }
         Ok(marks)
+    }
+
+    /// Every highlight in reading order.
+    pub fn list(&self) -> Result<Vec<Listed>, mupdf::Error> {
+        let mut list = Vec::new();
+        for page in 0..self.doc.page_count()? {
+            let marks = self.marks(page)?;
+            if marks.is_empty() {
+                continue;
+            }
+            let lines = self.text(page)?;
+            let from = list.len();
+            list.extend(marks.into_iter().map(|m| Listed {
+                page,
+                id: m.id,
+                top: m.quads.iter().map(|q| q[1]).fold(f32::MAX, f32::min),
+                text: covered(&lines, &m.quads),
+                note: m.note,
+            }));
+            list[from..].sort_by(|a, b| a.top.total_cmp(&b.top));
+        }
+        Ok(list)
     }
 
     pub fn highlight(&mut self, page: i32, quads: &[[f32; 6]], note: &str) -> Result<(), mupdf::Error> {
@@ -427,6 +475,24 @@ mod tests {
         pdf.delete(0, marks[0].id).unwrap();
         pdf.save(false).unwrap();
         assert!(Pdf::open(&path).unwrap().marks(0).unwrap().is_empty());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn lists_highlights_in_reading_order_with_their_text() {
+        let path = copy("list");
+        let mut pdf = Pdf::open(&path).unwrap();
+        let lines = pdf.text(0).unwrap();
+        let whole = |l: &Line| {
+            let (a, b) = (l.quads[0], l.quads[l.quads.len() - 1]);
+            [a[0], a[1], b[2], b[3], a[4], a[5]]
+        };
+        pdf.highlight(0, &[whole(&lines[1])], "hai").unwrap();
+        pdf.highlight(0, &[whole(&lines[0])], "").unwrap();
+        let list = pdf.list().unwrap();
+        let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(list.iter().map(|m| m.text.clone()).collect::<Vec<_>>(), [words(&lines[0].text), words(&lines[1].text)]);
+        assert_eq!((list[1].page, list[1].note.as_str()), (0, "hai"));
         fs::remove_file(path).unwrap();
     }
 

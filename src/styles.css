@@ -28,8 +28,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .inverted .outline div::before { content: ""; position: absolute; inset: 0 -0.3em; background: #0f0; }
 
 /* Books keep their own colours, on white like a PDF page, whatever the app's theme. */
-.epub { height: 100%; outline: none; background: #fff; color-scheme: light; }
-.inverted .epub { filter: invert(1); }
+.epub { height: 100%; outline: none; background: #fff; color-scheme: light; --mark: #3c3; --mark-edge: #070; }
+/* Inverted along with the page, magenta comes out as terminal green. */
+.inverted .epub { filter: invert(1); --mark: #f0f; --mark-edge: #f8f; }
 
 .text { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; cursor: text; opacity: 0.3; }
 .text span { position: absolute; z-index: 1; white-space: pre; transform-origin: 0 0; color: transparent; font-family: sans-serif; }
@@ -69,6 +70,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
 .box ul:first-child { border-top: 0; }
+/* A highlight: its text and where it is, then its note. */
+.box.marks li { flex-wrap: wrap; row-gap: 2px; cursor: default; }
+.box.marks li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.box.marks li small { flex: none; max-width: 35%; }
+.box.marks li p { width: 100%; padding: 0 0 0 12px; border: 0; opacity: 0.6; overflow: hidden; text-overflow: ellipsis; }
 
 /* The address of the hovered external link, always whole. */
 .address {

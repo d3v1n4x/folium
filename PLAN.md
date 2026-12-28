@@ -175,11 +175,17 @@ file is locked.
 - Inverted highlights: the `.outline` boxes take a green hue through `mix-blend-mode: color`; the bitmap is unchanged.
 **User test:** invert with highlights; close with changes (Save, Discard, Esc).
 
-## Slice 5: EPUB highlights and the Ctrl+L list. State: todo
+## Slice 5: EPUB highlights and the Ctrl+L list. State: done
 **Build:** same interactions on EPUB with CFI ranges stored in SQLite on Ctrl+S; match a file by content hash first, then
 path, and update both after writes. Ctrl+L list for PDF and EPUB (rows: page or chapter, quoted text, note), starting
 cursor as in SPEC.
 **Done:** tests for DB round-trip, renamed/moved file, starting-cursor rules.
+**Notes:**
+- Highlights are drawn with foliate's `Overlayer`, from the rectangles of the text nodes only (a whole range also
+  reports the boxes of the elements inside it, which would be painted twice).
+- The content hash is FNV-1a, stable across builds. Tabs on one path share the highlights in the frontend.
+- The list's chapter is looked up in the table of contents each time, so it follows edited entries.
+
 **User test:** annotate an EPUB, save, rename the file, reopen; walk the list with arrows and Enter.
 
 ## Slice 6: bookmarks. State: todo

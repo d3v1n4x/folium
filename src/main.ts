@@ -8,7 +8,7 @@ import type { Command } from "./commands";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
-import { ask, boxOpen, closeBox, type Item, modal, openChoice, openPageBox, openPalette, openSwitcher } from "./palette";
+import { ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSwitcher } from "./palette";
 import { PdfView } from "./pdf/view";
 import { DoubleShift } from "./shift";
 import { Tabs, tabNames } from "./tabs";
@@ -42,18 +42,17 @@ const openView = (path: string): Promise<Viewer> =>
 /** The view on screen, when it is a PDF. */
 const pdf = () => (shown instanceof PdfView ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
-const pdfOf = (tab: Tab) => (tab.view instanceof PdfView ? tab.view : null);
 const samePath = (a: Tab, b: Tab) => a.path.toLowerCase() === b.path.toLowerCase();
-const mark = (tab: Tab) => (tabs.items.some((t) => samePath(t, tab) && pdfOf(t)?.dirty) ? "*" : "");
+const mark = (tab: Tab) => (tabs.items.some((t) => samePath(t, tab) && t.view?.dirty) ? "*" : "");
 
 function updateTitle() {
   const tab = tabs.current;
   void getCurrentWindow().setTitle(tab ? names()[tabs.active] + mark(tab) : "folium");
 }
-PdfView.onDirty = updateTitle;
+PdfView.onDirty = EpubView.onDirty = updateTitle;
 
 /** Saves the file of a view; false when its changes are still only in memory. */
-async function saveFile(view: PdfView, name: string, force = false): Promise<boolean> {
+async function saveFile(view: Viewer, name: string, force = false): Promise<boolean> {
   try {
     await view.save(force);
     return true;
@@ -69,13 +68,13 @@ async function saveFile(view: PdfView, name: string, force = false): Promise<boo
 
 function saveCurrent() {
   const tab = tabs.current;
-  const view = tab && pdfOf(tab);
+  const view = tab?.view;
   if (view) void saveFile(view, fileName(tab.path));
 }
 
 /** Asks what to do with unsaved changes; false to leave everything open. */
 async function settle(tab: Tab): Promise<boolean> {
-  const view = pdfOf(tab);
+  const view = tab.view;
   if (!view?.dirty) return true;
   const name = fileName(tab.path);
   const answer = await ask(`Save changes to ${name}?`, ["Save", "Discard"], focusContent);
@@ -86,7 +85,7 @@ async function settle(tab: Tab): Promise<boolean> {
 /** Settles each unsaved file once. */
 async function settleAll() {
   const seen: Tab[] = [];
-  for (const tab of tabs.items.filter((t) => pdfOf(t)?.dirty)) {
+  for (const tab of tabs.items.filter((t) => t.view?.dirty)) {
     if (seen.some((t) => samePath(t, tab))) continue;
     seen.push(tab);
     if (!(await settle(tab))) return false;
@@ -176,13 +175,13 @@ async function closeTab() {
   const twin = tabs.items.find((t) => t !== tab && samePath(t, tab));
   if (!twin) {
     if (!(await settle(tab)) || tabs.current !== tab) return;
-  } else if (!twin.view && pdfOf(tab)?.dirty) {
+  } else if (!twin.view && tab.view?.dirty) {
     // The other tab on this file has not loaded it yet: hand it this view, which keeps the changes.
     twin.view = tab.view;
     twin.loading = tab.loading;
     twin.place = placeOf(twin);
     const last = saved(tab);
-    tab.view!.unmount();
+    tab.view.unmount();
     if (shown === tab.view) shown = null;
     tab.view = undefined;
     tabs.close(tabs.active, last);
@@ -256,6 +255,25 @@ function goToPage() {
   if (view) openPageBox(view.page + 1, view.pageCount, (page) => view.jump(page - 1), focusContent);
 }
 
+async function highlightList() {
+  const view = shown;
+  if (!view) return;
+  try {
+    const { rows, start } = await view.highlights();
+    if (shown !== view || modal()) return;
+    if (!rows.length) return toast("No highlights");
+    const items = rows.map(({ where, text, note, go }) => ({
+      label: text,
+      hint: where,
+      detail: note.replace(/\s+/g, " "),
+      run: go,
+    }));
+    openList(items, start, focusContent);
+  } catch (error) {
+    toast(String(error));
+  }
+}
+
 /** The open tabs, most recently used first. */
 function switcher() {
   const titles = names();
@@ -288,10 +306,11 @@ const commands: Command[] = [
   { title: "close", key: "Ctrl+KeyW", file: true, run: () => void closeTab() },
   { title: "close all", key: CLOSE_ALL, file: true, run: () => void closeAllTabs() },
   { title: "save", key: "Ctrl+KeyS", file: true, run: saveCurrent },
-  { key: "KeyH", file: true, pdf: true, run: () => pdf()?.highlight(false) },
-  { key: "KeyN", file: true, pdf: true, run: () => pdf()?.highlight(true) },
-  { key: "KeyU", file: true, pdf: true, run: () => pdf()?.editNote() },
-  { key: "KeyD", file: true, pdf: true, run: () => pdf()?.deleteSelected() },
+  { key: "KeyH", file: true, run: () => shown?.highlight(false) },
+  { key: "KeyN", file: true, run: () => shown?.highlight(true) },
+  { key: "KeyU", file: true, run: () => shown?.editNote() },
+  { key: "KeyD", file: true, run: () => shown?.deleteSelected() },
+  { title: "highlights", key: "Ctrl+KeyL", file: true, run: () => void highlightList() },
   { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
   { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true, run: goToPage },
   { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.rotate(-1) },

@@ -1,4 +1,4 @@
-export interface Item { label: string; hint?: string; run: () => void }
+export interface Item { label: string; hint?: string; detail?: string; run: () => void }
 
 /** Every word of the query must occur somewhere in the text, in any case. */
 export function matches(query: string, text: string): boolean {
@@ -60,7 +60,7 @@ const run = (item: Item | undefined) => {
 };
 
 /** Rows for the items, one of them selected. */
-function list(parent: HTMLElement) {
+function list(parent: HTMLElement, clickable = true) {
   const el = document.createElement("ul");
   parent.append(el);
   let items: Item[] = [];
@@ -81,7 +81,12 @@ function list(parent: HTMLElement) {
         const hint = document.createElement("small");
         hint.textContent = item.hint ?? "";
         row.append(label, hint);
-        row.addEventListener("click", () => run(item));
+        if (item.detail) {
+          const detail = document.createElement("p");
+          detail.textContent = item.detail;
+          row.append(detail);
+        }
+        if (clickable) row.addEventListener("click", () => run(item));
         return row;
       }));
       selected = 0;
@@ -155,6 +160,25 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
     else if (e.code === "Escape") closeBox();
   });
   el.focus();
+}
+
+/** A list walked with Up/Down and picked with Enter only; Esc closes it. */
+export function openList(items: Item[], start: number, onClose: () => void) {
+  const el = frame(onClose);
+  el.classList.add("marks");
+  const rows = list(el, false);
+  rows.show(items, start);
+  el.tabIndex = -1;
+  el.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.code === "ArrowDown") rows.move(1);
+    else if (e.code === "ArrowUp") rows.move(-1);
+    else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
+    else if (e.code === "Escape") closeBox();
+  });
+  el.focus();
+  el.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 }
 
 /** Asks one of the choices; null when cancelled with Esc. */

@@ -1,11 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type Anchor, EPUB } from "../../vendor/foliate-js/epub.js";
 import * as CFI from "../../vendor/foliate-js/epubcfi.js";
+import { Overlayer } from "../../vendor/foliate-js/overlayer.js";
 import "../../vendor/foliate-js/paginator.js";
 import { BlobReader, BlobWriter, configure, TextWriter, ZipReader } from "../../vendor/foliate-js/vendor/zip.js";
 import { showAddress } from "../address";
+import { type Highlights, hidePreview, showPreview, startCursor } from "../annotations";
 import { History } from "../history";
+import { openEditor, openNote } from "../palette";
 import type { Place, Viewer } from "../viewer";
+import { chapterAt, textRange, textRects } from "./marks";
 import { hasDrm, scalable, scalableMarkup } from "./book";
 
 interface Paginator extends HTMLElement {
@@ -18,6 +22,43 @@ interface Paginator extends HTMLElement {
   getContents(): { doc: Document }[];
 }
 interface Relocated { range: Range; index: number }
+interface Loaded { doc: Document; index: number }
+interface Stored { cfi: string; text: string; note: string }
+interface Mark extends Stored { id: number }
+/** What the tabs on one book share: its highlights and whether they are saved. */
+interface Shared {
+  path: string;
+  hash: string;
+  refs: number;
+  dirty: boolean;
+  marks: Mark[];
+  nextId: number;
+}
+const books = new Map<string, Shared>();
+
+async function share(path: string): Promise<Shared> {
+  const key = path.toLowerCase();
+  if (!books.has(key)) {
+    const { hash, highlights } = await invoke<{ hash: string; highlights: Stored[] }>("book_highlights", { path });
+    const marks = highlights.map((mark, id) => ({ ...mark, id }));
+    // Another tab may have loaded it in the meantime.
+    if (!books.has(key)) books.set(key, { path, hash, refs: 0, dirty: false, marks, nextId: marks.length });
+  }
+  return books.get(key)!;
+}
+
+/** Green under the words; the colours come from the stylesheet, which knows about inversion. */
+function paint(rects: Iterable<DOMRect>, { selected }: { selected?: boolean } = {}): SVGElement {
+  const svg = "http://www.w3.org/2000/svg";
+  const group = document.createElementNS(svg, "g");
+  group.style.cssText = "fill:var(--mark);fill-opacity:0.4" + (selected ? ";stroke:var(--mark-edge);stroke-width:2" : "");
+  for (const { left, top, width, height } of rects) {
+    const rect = document.createElementNS(svg, "rect");
+    for (const [name, value] of Object.entries({ x: left, y: top, width, height })) rect.setAttribute(name, String(value));
+    group.append(rect);
+  }
+  return group;
+}
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -59,14 +100,25 @@ export class EpubView implements Viewer {
   /** The book's own root font size in each loaded page. */
   private readonly baseSize = new WeakMap<Document, number>();
   onMove = () => {};
+  /** Called after a book got or lost unsaved changes. */
+  static onDirty = () => {};
+  private selected?: number;
+  /** The loaded section and the layer its highlights are drawn on. */
+  private page?: Loaded & { overlayer: Overlayer; drawn: number[] };
 
-  private constructor(private readonly book: EPUB, private readonly onError: (message: string) => void) {
+  private constructor(
+    private readonly book: EPUB,
+    private readonly shared: Shared,
+    private readonly onError: (message: string) => void,
+  ) {
+    shared.refs++;
     this.el.className = "epub";
     this.el.tabIndex = -1;
   }
 
   static async open(path: string, onError: (message: string) => void): Promise<EpubView> {
-    return new EpubView(await readBook(path), onError);
+    const book = await readBook(path);
+    return new EpubView(book, await share(path), onError);
   }
 
   mount(parent: HTMLElement, place: Place = this.place()) {
@@ -76,6 +128,13 @@ export class EpubView implements Viewer {
     const pages = document.createElement("foliate-paginator") as Paginator;
     this.pages = pages;
     pages.addEventListener("load", (e) => this.prepare((e as CustomEvent<{ doc: Document; index: number }>).detail));
+    pages.addEventListener("create-overlayer", (e) => {
+      const { doc, index, attach } = (e as CustomEvent<Loaded & { attach: (o: Overlayer) => void }>).detail;
+      const overlayer = new Overlayer();
+      attach(overlayer);
+      this.page = { doc, index, overlayer, drawn: [] };
+      this.draw();
+    });
     pages.addEventListener("relocate", (e) => {
       const { range, index } = (e as CustomEvent<Relocated>).detail;
       this.cfi = CFI.joinIndir(this.book.sections[index].cfi, CFI.fromRange(range));
@@ -91,6 +150,8 @@ export class EpubView implements Viewer {
   unmount() {
     if (this.pages?.getContents().length) this.pages.destroy();
     this.pages = undefined;
+    this.page = undefined;
+    hidePreview();
     this.el.replaceChildren();
     this.el.remove();
     showAddress();
@@ -98,6 +159,7 @@ export class EpubView implements Viewer {
 
   close() {
     this.unmount();
+    if (--this.shared.refs === 0) books.delete(this.shared.path.toLowerCase());
     this.book.destroy();
   }
 
@@ -109,6 +171,102 @@ export class EpubView implements Viewer {
 
   selectedText() {
     return null; // a page copies its own selection
+  }
+
+  get dirty() {
+    return this.shared.dirty;
+  }
+
+  async save() {
+    const { path, hash, marks, dirty } = this.shared;
+    if (!dirty) return;
+    const highlights = marks.map(({ cfi, text, note }) => ({ cfi, text, note }));
+    await invoke("save_highlights", { path, hash, highlights });
+    this.shared.dirty = false;
+    EpubView.onDirty();
+  }
+
+  highlight(withNote: boolean) {
+    const page = this.page;
+    const selection = page?.doc.getSelection();
+    if (!page || !selection || selection.isCollapsed) return;
+    const range = textRange(selection.getRangeAt(0));
+    if (!range) return;
+    const cfi = CFI.joinIndir(this.book.sections[page.index].cfi, CFI.fromRange(range));
+    const text = selection.toString().replace(/\s+/g, " ").trim().normalize("NFC");
+    const add = (note: string) => {
+      selection.removeAllRanges();
+      this.shared.marks.push({ id: this.shared.nextId++, cfi, text, note });
+      this.changed();
+    };
+    if (withNote) openEditor("", add, () => this.el.focus());
+    else add("");
+  }
+
+  editNote() {
+    const mark = this.shared.marks.find((m) => m.id === this.selected);
+    if (!mark) return;
+    openEditor(mark.note, (note) => {
+      if (note === mark.note) return;
+      mark.note = note;
+      this.changed();
+    }, () => this.el.focus());
+  }
+
+  deleteSelected() {
+    const i = this.shared.marks.findIndex((m) => m.id === this.selected);
+    if (i < 0) return;
+    this.selected = undefined;
+    hidePreview();
+    this.shared.marks.splice(i, 1);
+    this.changed();
+  }
+
+  async highlights(): Promise<Highlights> {
+    const marks = [...this.shared.marks].sort((a, b) => CFI.compare(a.cfi, b.cfi));
+    const docs = new Map<number, Promise<Document>>();
+    const rows = await Promise.all(marks.map(async (mark) => ({
+      where: await chapterAt(this.book, mark.cfi, docs),
+      text: mark.text,
+      note: mark.note,
+      go: () => this.jump(this.book.resolveCFI(mark.cfi)),
+    })));
+    // Before, on or after the two pages on screen.
+    const sides = marks.map(({ cfi }) => {
+      if (!this.cfi || CFI.compare(CFI.collapse(cfi, true), CFI.collapse(this.cfi)) <= 0) return this.cfi ? -1 : 1;
+      return CFI.compare(CFI.collapse(cfi), CFI.collapse(this.cfi, true)) >= 0 ? 1 : 0;
+    });
+    return { rows, start: startCursor(marks.findIndex((m) => m.id === this.selected), sides) };
+  }
+
+  private changed() {
+    this.shared.dirty = true;
+    this.draw();
+    EpubView.onDirty();
+  }
+
+  private draw() {
+    const page = this.page;
+    if (!page) return;
+    for (const id of page.drawn) page.overlayer.remove(id);
+    page.drawn = [];
+    for (const { id, cfi } of this.shared.marks) {
+      try {
+        const { index, anchor } = this.book.resolveCFI(cfi);
+        if (index !== page.index || typeof anchor !== "function") continue;
+        const range = anchor(page.doc) as Range;
+        const boxes = { getClientRects: () => textRects(range) } as unknown as Range;
+        page.overlayer.add(id, boxes, paint, { selected: id === this.selected });
+        page.drawn.push(id);
+      } catch (error) {
+        console.warn(error); // the text it pointed at is gone
+      }
+    }
+  }
+
+  private markAt({ clientX: x, clientY: y }: MouseEvent): Mark | undefined {
+    const [id] = this.page?.overlayer.hitTest({ x, y }) ?? [];
+    return this.shared.marks.find((m) => m.id === id);
   }
 
   private start(): Anchor {
@@ -191,10 +349,18 @@ export class EpubView implements Viewer {
     };
     const follow = (e: MouseEvent) => {
       const link = linkAt(e);
-      if (!link) return;
-      e.preventDefault(); // a page must never navigate or open a window by itself
+      if (link) e.preventDefault(); // a page must never navigate or open a window by itself
       if (e.type !== "click" || !doc.getSelection()!.isCollapsed) return;
-      if (!link.external) {
+      const mark = this.markAt(e);
+      if (mark?.id !== this.selected) {
+        this.selected = mark?.id;
+        this.draw();
+      }
+      if (e.ctrlKey && mark?.note && !link?.external) {
+        hidePreview();
+        openNote(mark.note, () => this.el.focus());
+      } else if (!link) return;
+      else if (!link.external) {
         const target = this.book.resolveHref(link.href);
         if (target) this.jump(target);
       } else if (e.ctrlKey) {
@@ -207,6 +373,14 @@ export class EpubView implements Viewer {
       const link = linkAt(e);
       showAddress(link?.external ? link.href : null);
     });
-    doc.documentElement.addEventListener("mouseleave", () => showAddress());
+    doc.addEventListener("mousemove", (e) => {
+      const frame = doc.defaultView!.frameElement!.getBoundingClientRect();
+      const note = e.buttons === 0 ? this.markAt(e)?.note : undefined;
+      showPreview(note, frame.left + e.clientX, frame.top + e.clientY);
+    });
+    doc.documentElement.addEventListener("mouseleave", () => {
+      showAddress();
+      hidePreview();
+    });
   }
 }
