@@ -101,7 +101,7 @@ function topElement(doc: Document, range: Range): Element | null {
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
 /** Events inside a page do not reach the app's listeners, so they are repeated on the view. */
-const FORWARDED = ["keydown", "keyup", "mousedown", "mouseup", "mousemove", "click", "wheel", "contextmenu"];
+const FORWARDED = ["keydown", "keyup", "mousedown", "mouseup", "mousemove", "wheel", "contextmenu"];
 
 /** The book, and a way to read its files as they are now. */
 async function readBook(path: string, shared: Shared) {
@@ -553,10 +553,7 @@ export class EpubView implements Viewer {
           const { clientX, clientY } = e as MouseEvent;
           Object.defineProperties(copy, { clientX: { value: frame.left + clientX }, clientY: { value: frame.top + clientY } });
         }
-        if (this.el.dispatchEvent(copy)) return;
-        e.preventDefault();
-        if (e.type === "click") e.stopImmediatePropagation(); // taken by the app: not a click on the book
-
+        if (!this.el.dispatchEvent(copy)) e.preventDefault();
       }, { passive: false });
     }
     const linkAt = (e: Event) => {

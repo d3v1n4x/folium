@@ -1,0 +1,102 @@
+/** How what falls over the window moves, apart from how it is drawn. Distances are CSS pixels, times seconds. */
+
+/** How far outside the window a particle starts, and is dropped. */
+export const MARGIN = 24;
+/** How far from the pointer's path a sweep is felt. */
+export const REACH = 90;
+/** Speed a particle on the path gains per pixel swept. */
+const BREEZE = 0.9;
+/** The most a breeze can speed a particle up. */
+const MAX_PUSH = 110;
+/** Time in which a push fades to about a third. */
+const SETTLE = 0.8;
+/** Window width that gets one new particle a second. */
+const WIDTH_PER_SECOND = 450;
+
+export interface Point { x: number; y: number }
+
+export interface Particle extends Point {
+  /** 0 is small, far and slow; 1 is large, near and faster. */
+  depth: number;
+  /** 0 to 1, picks how it looks. */
+  shape: number;
+  angle: number;
+  spin: number;
+  /** Where it is in its sway from side to side. */
+  phase: number;
+  /** Speed given by the breeze, on top of the fall. */
+  vx: number;
+  vy: number;
+}
+
+export class Drift {
+  particles: Particle[] = [];
+  private time = 0;
+  /** Arrivals still to wait for before the next particle. */
+  private due = 0;
+
+  constructor(private readonly random: () => number = Math.random) {}
+
+  clear() {
+    this.particles = [];
+    this.time = 0;
+    this.due = 0;
+  }
+
+  /** Lets new particles in above the window, moves all, and drops those that left at the bottom. */
+  step(dt: number, width: number, height: number) {
+    this.time += dt;
+    // Random gaps under a slowly swelling rate, so they never come as a wave or in step.
+    const swell = 1 + 0.6 * Math.sin(this.time * 0.35) * Math.sin(this.time * 0.11 + 1);
+    for (this.due -= (dt * swell * width) / WIDTH_PER_SECOND; this.due <= 0; this.due -= Math.log(1 - this.random())) {
+      this.spawn(width);
+    }
+    const fade = Math.exp(-dt / SETTLE);
+    const span = width + 2 * MARGIN;
+    this.particles = this.particles.filter((p) => {
+      p.x += (p.vx + Math.sin(this.time * 0.9 + p.phase) * 9) * dt;
+      p.y += (22 + 24 * p.depth + p.vy) * dt;
+      p.x = ((((p.x + MARGIN) % span) + span) % span) - MARGIN;
+      p.angle += p.spin * dt;
+      p.vx *= fade;
+      p.vy *= fade;
+      return p.y <= height + MARGIN;
+    });
+  }
+
+  /** A light breeze along the pointer's path: what is near it is pushed the way of the sweep. */
+  gust(from: Point, to: Point) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = dx * dx + dy * dy;
+    if (!length) return;
+    for (const p of this.particles) {
+      const along = Math.max(0, Math.min(((p.x - from.x) * dx + (p.y - from.y) * dy) / length, 1));
+      const away = Math.hypot(p.x - from.x - along * dx, p.y - from.y - along * dy) / REACH;
+      if (away >= 1) continue;
+      const gain = BREEZE * (1 - away * away) ** 2;
+      p.vx += dx * gain;
+      p.vy += dy * gain;
+      const over = Math.hypot(p.vx, p.vy) / MAX_PUSH;
+      if (over > 1) {
+        p.vx /= over;
+        p.vy /= over;
+      }
+    }
+  }
+
+  private spawn(width: number) {
+    const { random } = this;
+    this.particles.push({
+      x: random() * width,
+      y: -MARGIN * random() - MARGIN / 2,
+      depth: random() ** 2,
+      shape: random(),
+      angle: random() * Math.PI * 2,
+      spin: (random() - 0.5) * 0.8,
+      phase: random() * Math.PI * 2,
+      vx: 0,
+      vy: 0,
+    });
+  }
+}

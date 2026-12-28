@@ -17,10 +17,15 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - **Ctrl+Shift+T** reopens the last closed tab; pressing it again and again reopens earlier ones (only tabs closed
   since the app started). Tabs closed all at once come back the same way, and it works with no file open.
 - **Ctrl+Q** exits the app.
+- Files given to the app by Windows (folium set as the default app, "Open with", or paths on the command line) open in
+  tabs, like Ctrl+O, whether or not the app is already running. At startup they open after the restored session, and
+  the first of them becomes active.
 - Single window: launching the app again focuses the existing window.
 - Restarting the app restores open tabs, their order, the active tab, positions (vertical and horizontal), zoom and
   rotation.
   Reopening a file returns to its last position.
+- The window comes back as it was closed: size, position and maximized state. If that position is no longer on any
+  screen, the window opens on a visible one.
 - A file that was deleted or moved is dropped from the restored session with a one-line message that names each such
   file once.
 - The Windows title bar shows the file name, with `*` when it has unsaved changes.
@@ -120,5 +125,5 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 
 ## Out of scope
 OCR (scanned PDFs cannot be highlighted or searched), DRM-protected EPUB, password-protected PDF (only a
-"not supported" message), drag-and-drop to open files, default-app registration for .pdf/.epub, export, sync,
+"not supported" message), drag-and-drop to open files, the app registering itself as the default for .pdf/.epub, export, sync,
 printing.

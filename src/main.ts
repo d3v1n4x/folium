@@ -37,11 +37,7 @@ let minimized = false;
 let saveTimer = 0;
 
 const snow = createSnow(document.body);
-// Registered before any other handler of these, so a press on a pile reaches nothing else.
-addEventListener("mousedown", snow.press, true);
-addEventListener("click", snow.click, true);
 addEventListener("mousemove", snow.move, true);
-addEventListener("mouseup", snow.release, true);
 
 const snowButton = document.createElement("div");
 snowButton.className = "flake";

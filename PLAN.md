@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (slices 10 and 11, then one user test).
+**Testing mode: full run** (slices 10 to 13, then one user test).
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -274,7 +274,7 @@ loaded memory, exe size; record here and fix obvious outliers.
 - The built exe is copied to `release/folium.exe` (not committed).
 **User test:** daily-use pass over every SPEC section with the release exe.
 
-## Slice 10: feedback on slice 8, calm snow. State: todo
+## Slice 10: feedback on slice 8, calm snow. State: verified
 Depends on: 8.
 **Build:** SPEC "Weather effects", the Snow, Wind and "arrive gradually" points. Remove piling, sweeping, snowballs and
 all mouse press/click interception (delete `effects/pile.ts` and its test, and forwarding that only served them). Keep
@@ -284,6 +284,13 @@ and `snow` command stay until slice 11.
 **Done:** tests show a gust changes only particles near the pointer path and decays, and that switching on does not
 fill the screen at once; `npm test`, `npm run build`, `cargo test` pass; seen working in the real app.
 **User test:** turn snow on, watch it start, sweep the mouse through it, select and click under it.
+**Notes:**
+- `effects/drift.ts` is the tested motion (arrival, fall, breeze), `effects/snowflake.ts` draws the sprites once per
+  screen scale, `effects/snow.ts` is the canvas. Rain can reuse `Drift` with its own speed, breeze and drawing.
+- Feel is set by the constants at the top of `drift.ts` (breeze reach and strength, amount of snow) and the fall speed
+  in `step`.
+- Single instance goes by the app identifier: with the user's folium open, `npm run tauri dev -- --config <json with
+  another identifier>` runs a separate instance.
 
 ## Slice 11: rain and the effect command. State: todo
 Depends on: 10.
@@ -294,3 +301,25 @@ slide switch, removal of the flake button and `snow` command. Store on/off and t
 **Done:** session round-trip test with both settings; tests for the box (options only while on, keys, click); all tests
 and build pass; seen working in the real app in a PDF and an EPUB, both themes.
 **User test:** Shift Shift, `effect`, slide on, switch snow/rain, sweep the mouse, restart the app, slide off.
+
+## Slice 12: open files from Windows. State: todo
+Depends on: 11.
+**Build:** SPEC "Open files and session", the files given by Windows. Both paths: the process's own arguments at first
+launch (held in Rust until the frontend has restored the session) and the arguments the single-instance plugin passes
+from a later launch (with relative paths resolved against that launch's working directory), which also shows,
+unminimizes and focuses the window. Only `.pdf` and `.epub` files that exist; paths with spaces and Vietnamese letters
+must work. Finish with the release build copied to `release/folium.exe`, and report where Windows' .pdf/.epub
+association points.
+**Done:** tests for picking and resolving the file arguments; all tests pass; seen working in the real app both ways.
+**User test:** with folium closed, double-click a PDF; with it open and minimized, double-click an EPUB; restart and
+check both tabs.
+
+## Slice 13: remember the window. State: todo
+Depends on: 12.
+**Build:** SPEC "Open files and session", the window point. Store it with the rest of the data (debug runs must honour
+`FOLIUM_DATA_DIR`, so automated runs leave the real one alone). Closing while maximized or minimized must not lose the
+normal size; no visible jump from the default size at startup. Finish with the release build copied to
+`release/folium.exe`.
+**Done:** tests for the stored state and the off-screen case; all tests pass; seen working in the real app (maximize,
+close, reopen; restore down gives the earlier size).
+**User test:** maximize, close, reopen; restore down; resize and move, close, reopen.
