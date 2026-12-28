@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { boxOpen, closeBox, openSwitch } from "./palette";
+import { answered, ask, boxOpen, closeBox, openSwitch } from "./palette";
 
 afterEach(() => closeBox());
 
@@ -76,4 +76,16 @@ it("applies a click; Esc or a click outside closes", () => {
   const again = open(true);
   again.press("Escape");
   expect(boxOpen()).toBe(false);
+});
+
+it("lets others wait for a question to be answered", async () => {
+  Element.prototype.scrollIntoView = () => {}; // jsdom has none
+  let free = false;
+  void ask("Save?", ["Save"], () => {});
+  const waiting = answered().then(() => (free = true));
+  await Promise.resolve();
+  expect(free).toBe(false);
+  closeBox();
+  await waiting;
+  expect(free).toBe(true);
 });

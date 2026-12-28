@@ -307,7 +307,7 @@ and build pass; seen working in the real app in a PDF and an EPUB, both themes.
 - Session fields and settings: `weather` (on) and `raindrops` (rain rather than snow).
 - The box is `openSwitch` in `palette.ts`. The cursor starts on the switch; `effect` is listed with no file open too.
 
-## Slice 12: open files from Windows. State: todo
+## Slice 12: open files from Windows. State: verified
 Depends on: 11.
 **Build:** SPEC "Open files and session", the files given by Windows. Both paths: the process's own arguments at first
 launch (held in Rust until the frontend has restored the session) and the arguments the single-instance plugin passes
@@ -318,6 +318,10 @@ association points.
 **Done:** tests for picking and resolving the file arguments; all tests pass; seen working in the real app both ways.
 **User test:** with folium closed, double-click a PDF; with it open and minimized, double-click an EPUB; restart and
 check both tabs.
+**Notes:**
+- `launch.rs` picks and resolves the file arguments and queues them; the frontend takes the queue (`launched_files`)
+  after restoring the session and on each `launched` event, one batch at a time.
+- Files arriving while a question or the note editor is open wait until it closes; other boxes are closed.
 
 ## Slice 13: remember the window. State: todo
 Depends on: 12.

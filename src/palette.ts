@@ -9,11 +9,14 @@ export function matches(query: string, text: string): boolean {
 
 let close: (() => void) | null = null;
 let held = false;
+let waiting: (() => void)[] = [];
 
 export const boxOpen = () => close !== null;
 /** A box that waits for an answer: no shortcut may replace it. */
 export const modal = () => held;
 export const closeBox = () => close?.();
+/** Resolves once no box is waiting for an answer. */
+export const answered = () => (held ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve());
 
 /** An empty box over the content; a click outside closes it, unless it keeps itself. */
 export function frame(onClose: () => void, keep = false) {
@@ -33,6 +36,7 @@ export function frame(onClose: () => void, keep = false) {
     removeEventListener("mousedown", outside, true);
     el.remove();
     onClose();
+    for (const resolve of waiting.splice(0)) resolve();
   };
   addEventListener("mousedown", outside, true);
   document.body.append(el);

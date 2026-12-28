@@ -2,6 +2,7 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-ext-400.css";
 import "@fontsource/jetbrains-mono/vietnamese-400.css";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
@@ -10,7 +11,7 @@ import { createWeather, type Weather } from "./effects/weather";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
 import {
-  ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch, openSwitch,
+  answered, ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch, openSwitch,
   openSwitcher,
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
@@ -492,6 +493,18 @@ void getCurrentWindow().onCloseRequested(async (event) => {
   else event.preventDefault();
   closing = false;
 });
-void restore();
+
+// Files from Windows are opened one batch at a time, after the stored session is back.
+let opening = restore();
+function openLaunched() {
+  opening = opening.then(async () => {
+    const paths = await invoke<string[]>("launched_files");
+    if (!paths.length) return;
+    await answered(); // a question or a note being written stays in front
+    closeBox();
+    await openPaths(paths);
+  }).catch((error) => toast(String(error)));
+}
+void listen("launched", openLaunched).then(openLaunched);
 
 if (import.meta.env.DEV) Object.assign(window, { openPath: (path: string) => openPaths([path]), openPaths });

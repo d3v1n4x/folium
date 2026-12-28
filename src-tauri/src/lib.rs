@@ -1,6 +1,7 @@
 pub mod db;
 pub mod epub;
 pub mod files;
+pub mod launch;
 pub mod pdf;
 
 use std::{
@@ -15,7 +16,7 @@ use std::{
 use db::{Db, Highlight, Place, Session};
 use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
-use tauri::{Manager, State, WebviewWindowBuilder, http};
+use tauri::{Emitter, Manager, State, WebviewWindowBuilder, http};
 
 #[derive(Serialize)]
 struct Opened {
@@ -224,6 +225,12 @@ fn open_link(url: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// The files Windows has asked to open since the last call.
+#[tauri::command]
+fn launched_files(pending: State<launch::Pending>) -> Vec<String> {
+    pending.take()
+}
+
 #[tauri::command]
 fn close_pdf(pdfs: State<'_, PdfThread>, id: u32) {
     pdfs.run(move |docs| {
@@ -258,15 +265,24 @@ fn reply(status: u16, body: Vec<u8>) -> http::Response<Vec<u8>> {
 pub fn run() {
     let pdfs = PdfThread::spawn();
     let renderer = pdfs.clone();
+    let pending = launch::Pending::default();
+    pending.add(launch::files(std::env::args_os(), &std::env::current_dir().unwrap_or_default()));
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let files = launch::files(args.into_iter().map(Into::into), Path::new(&cwd));
+            if !files.is_empty() {
+                app.state::<launch::Pending>().add(files);
+                let _ = app.emit("launched", ());
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
+                let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(pdfs)
+        .manage(pending)
         .register_asynchronous_uri_scheme_protocol("page", move |_ctx, request, responder| {
             let Some((id, page, scale)) = request.uri().query().and_then(parse_query) else {
                 return responder.respond(reply(400, Vec::new()));
@@ -281,6 +297,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_pdf,
+            launched_files,
             page_text,
             page_links,
             page_marks,
