@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, layout, scrollFor, spotAt, visible } from "./layout";
+import { GAP, layout, scrollFor, spotAt, unrotate, visible } from "./layout";
 
 describe("layout", () => {
   it("renders at 100% and shrinks pages wider than the view", () => {
@@ -17,6 +17,19 @@ describe("layout", () => {
     const spot = spotAt(small.boxes, 3 * (100 + GAP) + 27);
     expect(spot).toEqual({ page: 3, part: 27 / (100 + GAP) });
     expect(scrollFor(big.boxes, spot)).toBeCloseTo(3 * (200 + GAP) + (27 / 108) * 208);
+  });
+
+  it("swaps the sides of turned pages", () => {
+    expect(layout([[150, 75]], 1000, 1, 1).boxes[0]).toEqual({ top: 0, width: 100, height: 200 });
+    expect(layout([[150, 75]], 1000, 1, 2).boxes[0]).toEqual({ top: 0, width: 200, height: 100 });
+  });
+
+  it("maps a point on a turned page back to the upright one", () => {
+    // Upright page 200 x 100, point (10, 20).
+    expect(unrotate(10, 20, 200, 100, 0)).toEqual([10, 20]);
+    expect(unrotate(80, 10, 100, 200, 1)).toEqual([10, 20]);
+    expect(unrotate(190, 80, 200, 100, 2)).toEqual([10, 20]);
+    expect(unrotate(20, 190, 100, 200, 3)).toEqual([10, 20]);
   });
 
   it("finds the pages in view", () => {

@@ -18,12 +18,20 @@ pub struct Line {
     pub quads: Vec<[f32; 6]>,
 }
 
-/// A clickable area leading to another place in the same document, in points from each page's top left.
+/// A clickable area, in points from the page's top left. It leads to `url` when set, otherwise to `top` of `page`
+/// in the same document.
 #[derive(Serialize)]
 pub struct Link {
     pub rect: [f32; 4],
     pub page: u32,
     pub top: f32,
+    pub url: Option<String>,
+}
+
+/// The only external links that are ever opened.
+pub fn openable(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://")) && !url.contains(char::is_control)
 }
 
 impl Pdf {
@@ -65,13 +73,20 @@ impl Pdf {
         Ok(out)
     }
 
-    /// Internal links only: external ones are never opened.
+    /// Internal links and the external ones that may be opened.
     pub fn links(&self, page: i32) -> Result<Vec<Link>, mupdf::Error> {
         let page = self.doc.load_page(page)?;
         let origin = page.bounds()?;
         let mut links = Vec::new();
         for link in page.links()? {
-            let Some(dest) = link.dest else { continue };
+            let r = link.bounds;
+            let rect = [r.x0 - origin.x0, r.y0 - origin.y0, r.x1 - origin.x0, r.y1 - origin.y0];
+            let Some(dest) = link.dest else {
+                if openable(&link.uri) {
+                    links.push(Link { rect, page: 0, top: 0.0, url: Some(link.uri) });
+                }
+                continue;
+            };
             let top = match dest.kind {
                 DestinationKind::XYZ { top, .. }
                 | DestinationKind::FitH { top }
@@ -79,9 +94,9 @@ impl Pdf {
                 _ => None,
             };
             let target = self.doc.load_page(dest.loc.page_number as i32)?.bounds()?;
-            let r = link.bounds;
             links.push(Link {
-                rect: [r.x0 - origin.x0, r.y0 - origin.y0, r.x1 - origin.x0, r.y1 - origin.y0],
+                rect,
+                url: None,
                 page: dest.loc.page_number,
                 top: top.filter(|t| t.is_finite()).map_or(0.0, |t| (t - target.y0).max(0.0)),
             });
@@ -184,11 +199,23 @@ mod tests {
     }
 
     #[test]
-    fn finds_internal_links_only() {
+    fn finds_internal_and_web_links() {
         let pdf = Pdf::open(&fixture("sample-links.pdf")).unwrap();
         let links = pdf.links(0).unwrap();
-        assert_eq!(links.iter().map(|l| l.page).collect::<Vec<_>>(), [1, 2]);
-        assert!(links[1].top > 100.0, "the second link points into the middle of its page");
+        let internal: Vec<_> = links.iter().filter(|l| l.url.is_none()).collect();
+        assert_eq!(internal.iter().map(|l| l.page).collect::<Vec<_>>(), [1, 2]);
+        assert!(internal[1].top > 100.0, "the second link points into the middle of its page");
+        let external: Vec<_> = links.iter().filter_map(|l| l.url.as_deref()).collect();
+        assert_eq!(external, ["https://example.com/"]);
+    }
+
+    #[test]
+    fn only_web_links_are_openable() {
+        assert!(openable("http://a.vn/x?y=1&z=2"));
+        assert!(openable("HTTPS://a.vn"));
+        for url in ["mailto:a@b.vn", "file:///C:/Windows/notepad.exe", "javascript:alert(1)", "C:\\x.exe", "https:x", "https://a\n"] {
+            assert!(!openable(url), "{url:?}");
+        }
     }
 
     #[test]

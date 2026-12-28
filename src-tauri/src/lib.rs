@@ -108,6 +108,14 @@ fn data_dir(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
 }
 
 #[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !pdf::openable(&url) {
+        return Err("Link type not supported".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn close_pdf(pdfs: State<'_, PdfThread>, id: u32) {
     pdfs.run(move |docs| {
         docs.remove(&id);
@@ -165,7 +173,8 @@ pub fn run() {
             load_session,
             save_session,
             file_place,
-            remember_place
+            remember_place,
+            open_link
         ])
         .setup(|app| {
             let dir = data_dir(app)?;

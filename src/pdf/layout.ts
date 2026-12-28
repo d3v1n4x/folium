@@ -5,13 +5,25 @@ const CSS_PER_POINT = 96 / 72;
 export interface Box { top: number; width: number; height: number }
 export interface Layout { scales: number[]; boxes: Box[]; width: number; height: number }
 
+/** Quarter turns clockwise. */
+export type Rotation = 0 | 1 | 2 | 3;
+
+/** A point in a turned box of `width` x `height`, expressed in the coordinates of the upright page. */
+export function unrotate(x: number, y: number, width: number, height: number, rotation: Rotation): [number, number] {
+  if (rotation === 1) return [y, width - x];
+  if (rotation === 2) return [width - x, height - y];
+  if (rotation === 3) return [height - y, x];
+  return [x, y];
+}
+
 /** Stacks the pages at 100%, shrinking those wider than the viewport, then applies the zoom. */
-export function layout(pages: [number, number][], viewWidth: number, zoom = 1): Layout {
+export function layout(pages: [number, number][], viewWidth: number, zoom = 1, rotation: Rotation = 0): Layout {
   const scales: number[] = [];
   const boxes: Box[] = [];
   let top = 0;
   let width = 0;
-  for (const [w, h] of pages) {
+  for (const page of pages) {
+    const [w, h] = rotation % 2 ? [page[1], page[0]] : page;
     const scale = Math.min(CSS_PER_POINT, viewWidth / w) * zoom;
     const box = { top, width: w * scale, height: h * scale };
     scales.push(scale);

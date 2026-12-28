@@ -7,17 +7,22 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
 import { rain } from "./effects/rain";
 import { keyId } from "./keymap";
-import { boxOpen, closeBox, type Item, openPageBox, openPalette } from "./palette";
+import { boxOpen, closeBox, type Item, openPageBox, openPalette, openSwitcher } from "./palette";
 import { type Place, PdfView } from "./pdf/view";
 import { DoubleShift } from "./shift";
+import { Tabs, tabNames } from "./tabs";
 import { toast } from "./toast";
 
-interface Tab { path: string; place: Place; view?: PdfView; loading?: Promise<PdfView> }
-interface Session { tabs: { path: string; place: Place }[]; active: number; invert: boolean }
+interface Saved { path: string; place: Place }
+interface Tab extends Saved { view?: PdfView; loading?: Promise<PdfView> }
+interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
 
-const tabs: Tab[] = [];
-let active = 0;
+/** Indexes are what the session stores. */
+const THEMES = [null, "dark", "light"] as const;
+
+const tabs = new Tabs<Tab, Saved>();
 let invert = false;
+let theme = 0;
 /** Nothing is saved before the stored session has been read. */
 let restored = false;
 let shown: PdfView | null = null;
@@ -25,14 +30,15 @@ let stopRain: (() => void) | null = null;
 let minimized = false;
 let saveTimer = 0;
 
-const current = () => tabs[active] as Tab | undefined;
 const placeOf = (tab: Tab) => tab.view?.place() ?? tab.place;
+const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
+const names = () => tabNames(tabs.items.map((tab) => tab.path));
 
 function save() {
   clearTimeout(saveTimer);
   if (!restored) return Promise.resolve();
-  const session: Session = { tabs: tabs.map((tab) => ({ path: tab.path, place: placeOf(tab) })), active, invert };
+  const session: Session = { tabs: tabs.items.map(saved), active: tabs.active, invert, theme };
   return invoke("save_session", { session }).catch((error) => toast(String(error)));
 }
 
@@ -43,7 +49,7 @@ function saveSoon() {
 
 /** The rain runs only while nothing is open and the window can be seen. */
 function updateRain() {
-  if (!current() && !minimized) stopRain ??= rain(document.body);
+  if (!tabs.current && !minimized) stopRain ??= rain(document.body);
   else {
     stopRain?.();
     stopRain = null;
@@ -52,79 +58,104 @@ function updateRain() {
 
 /** Puts the active tab on screen, or the rain when nothing is open. */
 async function show() {
-  const tab = current();
+  const tab = tabs.current;
+  if (tab) tabs.use(tab);
   if (shown && shown !== tab?.view) {
     shown.unmount();
     shown = null;
   }
-  void getCurrentWindow().setTitle(tab ? fileName(tab.path) : "folium");
+  void getCurrentWindow().setTitle(tab ? names()[tabs.active] : "folium");
   updateRain();
   if (!tab) return;
   try {
     tab.loading ??= PdfView.open(tab.path, toast);
     const view = await tab.loading;
-    if (!tabs.includes(tab)) return view.close();
+    if (!tabs.items.includes(tab)) return view.close();
     tab.view = view;
-    if (current() !== tab || shown === view) return;
+    if (tabs.current !== tab || shown === view) return;
     view.onMove = saveSoon;
     shown = view;
     view.mount(document.body, tab.place);
   } catch (error) {
     toast(String(error));
-    const i = tabs.indexOf(tab);
-    if (i >= 0) remove(i);
+    const i = tabs.items.indexOf(tab);
+    if (i < 0) return;
+    park();
+    tabs.remove(i);
+    void show();
+    saveSoon();
   }
 }
 
 /** Keeps the place of a view that is leaving the screen. */
 function park() {
-  const tab = current();
+  const tab = tabs.current;
   if (tab) tab.place = placeOf(tab);
 }
 
 function activate(i: number) {
   park();
-  active = i;
-  void show();
-  saveSoon();
-}
-
-function remove(i: number) {
-  park();
-  tabs.splice(i, 1);
-  if (i < active) active--;
-  active = Math.max(0, Math.min(active, tabs.length - 1));
+  tabs.active = i;
   void show();
   saveSoon();
 }
 
 function closeTab() {
-  const tab = current();
+  const tab = tabs.current;
   if (!tab) return;
-  void invoke("remember_place", { path: tab.path, place: placeOf(tab) });
+  const last = saved(tab);
+  void invoke("remember_place", { ...last });
   tab.view?.close();
   if (shown === tab.view) shown = null;
-  remove(active);
+  tab.view = undefined;
+  tab.place = last.place;
+  tabs.close(tabs.active, last);
+  void show();
+  saveSoon();
 }
 
-async function openPath(path: string) {
+/** A tab that is not added yet, so a broken file never becomes one. */
+async function load(path: string, place: Place): Promise<Tab> {
+  const tab: Tab = { path, place, loading: PdfView.open(path, toast) };
+  await tab.loading;
+  return tab;
+}
+
+/** Opens a tab for each file and shows the first. */
+async function openPaths(paths: string[]) {
+  const opened: Tab[] = [];
+  for (const path of paths) {
+    try {
+      const twin = tabs.items.find((tab) => tab.path === path);
+      const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
+      opened.push(await load(path, place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 }));
+    } catch (error) {
+      toast(String(error));
+    }
+  }
+  if (!opened.length) return;
+  park();
+  for (const tab of opened) tabs.insert(tab);
+  activate(tabs.items.indexOf(opened[0]));
+}
+
+async function reopenTab() {
+  const closed = tabs.reopen();
+  if (!closed) return;
   try {
-    const twin = tabs.find((tab) => tab.path === path);
-    const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
-    const tab: Tab = { path, place: place ?? { page: 0, part: 0, zoom: 1 } };
-    // Open before adding, so a broken file never becomes a tab.
-    tab.loading = PdfView.open(path, toast);
-    await tab.loading;
-    tabs.push(tab);
-    activate(tabs.length - 1);
+    const tab = await load(closed.data.path, closed.data.place);
+    park();
+    const index = Math.min(closed.index, tabs.items.length);
+    tabs.insert(tab, index);
+    activate(index);
   } catch (error) {
     toast(String(error));
   }
 }
 
 async function openDialog() {
-  const path = await open({ filters: [{ name: "PDF", extensions: ["pdf"] }] });
-  if (path) await openPath(path);
+  const paths = await open({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (paths) await openPaths(paths);
 }
 
 const focusContent = () => shown?.el.focus();
@@ -134,37 +165,56 @@ function goToPage() {
   if (view) openPageBox(view.page + 1, view.pageCount, (page) => view.jump(page - 1), focusContent);
 }
 
+/** The open tabs, most recently used first. */
+function switcher() {
+  const titles = names();
+  const items: Item[] = tabs.byRecency().map((tab) => ({
+    label: titles[tabs.items.indexOf(tab)],
+    hint: tab.path.slice(0, -fileName(tab.path).length - 1),
+    run: () => activate(tabs.items.indexOf(tab)),
+  }));
+  openSwitcher(items, focusContent);
+}
+
 function setInvert(on: boolean) {
   invert = on;
   document.documentElement.classList.toggle("inverted", on);
 }
 
+/** Applies to the title bar and, through prefers-color-scheme, to the page. */
+function setTheme(next: number) {
+  theme = next;
+  void getCurrentWindow().setTheme(THEMES[theme]).catch((error) => toast(String(error)));
+}
+
 const commands: Command[] = [
   { title: "open", key: "Ctrl+KeyO", run: () => void openDialog() },
   { title: "close", key: "Ctrl+KeyW", file: true, run: closeTab },
+  { title: "reopen closed tab", key: "Ctrl+Shift+Tab", run: () => void reopenTab() },
   { title: "go to page", key: "Ctrl+KeyG", file: true, run: goToPage },
+  { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, run: () => shown?.rotate(-1) },
+  { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, run: () => shown?.rotate(1) },
   { title: "invert", key: "KeyI", run: () => (setInvert(!invert), saveSoon()) },
-  { key: "Ctrl+Tab", file: true, run: () => activate((active + 1) % tabs.length) },
+  { title: "theme", run: () => (setTheme((theme + 1) % THEMES.length), saveSoon()) },
+  { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
+  { key: "Ctrl+Tab", file: true, run: switcher },
   { key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
   { key: "ArrowRight", file: true, run: () => shown?.turn(1) },
+  { key: "Shift+ArrowLeft", file: true, run: () => shown?.pan(-1) },
+  { key: "Shift+ArrowRight", file: true, run: () => shown?.pan(1) },
   { key: "Home", file: true, run: () => shown?.jump(0) },
   { key: "End", file: true, run: () => shown?.jump(shown.pageCount - 1) },
   { key: "Alt+ArrowLeft", file: true, run: () => shown?.back() },
   { key: "Alt+ArrowRight", file: true, run: () => shown?.forward() },
 ];
 
-const available = (command: Command) => !command.file || tabs.length > 0;
+const available = (command: Command) => !command.file || tabs.items.length > 0;
 
 function palette() {
-  const files: Item[] = tabs.map((tab, i) => ({
-    label: fileName(tab.path),
-    hint: tab.path.slice(0, -fileName(tab.path).length - 1),
-    run: () => activate(i),
-  }));
   const actions: Item[] = commands
     .filter((c) => c.title && available(c))
-    .map((c) => ({ label: c.title!, hint: c.key?.replace("Key", ""), run: c.run }));
-  openPalette([...files, ...actions], focusContent);
+    .map((c) => ({ label: c.title!, hint: c.key?.replace(/Key|Arrow/, ""), run: c.run }));
+  openPalette(actions, focusContent);
 }
 
 const doubleShift = new DoubleShift();
@@ -217,9 +267,10 @@ watchPixelRatio();
 async function restore() {
   try {
     const { session, missing } = await invoke<{ session: Session; missing: string[] }>("load_session");
-    tabs.push(...session.tabs);
-    active = session.active;
+    for (const tab of session.tabs) tabs.insert(tab);
+    tabs.active = session.active;
     setInvert(session.invert);
+    setTheme(session.theme);
     if (missing.length) toast(`Missing, not restored: ${missing.map(fileName).join(", ")}`);
   } catch (error) {
     toast(String(error));
@@ -234,9 +285,16 @@ void getCurrentWindow().onResized(async () => {
   updateRain();
 });
 
+// The rain keeps a faded trail in the old colours, so start it again when the theme changes.
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  stopRain?.();
+  stopRain = null;
+  updateRain();
+});
+
 void getCurrentWindow().onCloseRequested(async () => {
   await save();
 });
 void restore();
 
-if (import.meta.env.DEV) Object.assign(window, { openPath });
+if (import.meta.env.DEV) Object.assign(window, { openPath: (path: string) => openPaths([path]), openPaths });

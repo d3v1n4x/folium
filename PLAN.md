@@ -92,7 +92,7 @@ when no file is open.
 **User test:** open 3 files (one twice), switch via Ctrl+Tab and palette, jump around and go back, restart the app and
 check everything returns; close all and see only the rain.
 
-## Slice 2b: feedback on slice 2. State: todo
+## Slice 2b: feedback on slice 2. State: done
 **Build:**
 - Ctrl+Tab switcher in most-recently-used order (reuse the palette box; commit on Control keyup); the palette stops
   listing open files.
@@ -110,6 +110,12 @@ check everything returns; close all and see only the rain.
 
 **Done:** tests for tab names, recently-used order, closed-tab stack, horizontal and rotated place round-trip, database upgrade, rotated
 text quads, link scheme filter, deduplicated missing list.
+**Notes:**
+- Rotation turns the page element with CSS (upright bitmap, text layer and all); only layout and link hit-testing
+  know about it.
+- The recently-used order is not saved: after a restart it is the active tab, then tab order.
+- Ctrl+Esc belongs to Windows (Start menu), so Esc while Ctrl is held cancels the switcher by taking the focus away.
+
 **User test:** switch with Ctrl+Tab; open several files at once, one twice; close and reopen; zoom, pan, rotate,
 restart and check the view returns; Ctrl+click an external link; cycle the theme; Ctrl+Q.
 

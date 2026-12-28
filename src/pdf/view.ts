@@ -1,14 +1,21 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { History } from "../history";
-import { GAP, type Layout, layout, scrollFor, type Spot, spotAt, visible } from "./layout";
+import { GAP, type Layout, layout, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
 import { type Line, type Position, textBetween, words } from "./text";
 
-/** Where the file is being read. */
-export interface Place extends Spot { zoom: number }
+/** Where the file is being read. `x` is the horizontal scroll as a fraction of the content width. */
+export interface Place extends Spot { x: number; zoom: number; rotation: Rotation }
 
 interface Opened { id: number; pages: [number, number][] }
-interface Link { rect: [number, number, number, number]; page: number; top: number }
-interface PageView { el: HTMLDivElement; canvas: HTMLCanvasElement; layer: HTMLDivElement | null; rendered: string }
+interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
+/** `turn` holds the upright bitmap and text, and is rotated as a whole inside `el`. */
+interface PageView {
+  el: HTMLDivElement;
+  turn: HTMLDivElement;
+  canvas: HTMLCanvasElement;
+  layer: HTMLDivElement | null;
+  rendered: string;
+}
 
 /** Pages kept rendered above and below the visible ones. */
 const NEIGHBOURS = 2;
@@ -27,6 +34,8 @@ export class PdfView {
   private layout?: Layout;
   private width = 0;
   private zoom = 1;
+  private rotation: Rotation = 0;
+  private x = 0;
   private spot: Spot = { page: 0, part: 0 };
   /** Called after the place changed. */
   onMove = () => {};
@@ -41,7 +50,7 @@ export class PdfView {
     this.content.className = "pages";
     this.el.append(this.content);
     this.el.addEventListener("scroll", () => {
-      if (this.layout) this.spot = spotAt(this.layout.boxes, this.el.scrollTop);
+      if (this.layout) this.track();
       this.schedule();
       this.onMove();
     });
@@ -50,7 +59,9 @@ export class PdfView {
     });
     this.el.addEventListener("click", (e) => {
       const link = getSelection()!.isCollapsed ? this.linkAt(e) : undefined;
-      if (link) this.follow(link);
+      if (!link) return;
+      if (link.url === null) this.follow(link);
+      else if (e.ctrlKey) void invoke("open_link", { url: link.url }).catch((error) => this.onError(String(error)));
     });
   }
 
@@ -60,6 +71,8 @@ export class PdfView {
 
   mount(parent: HTMLElement, place: Place = this.place()) {
     this.zoom = place.zoom;
+    this.rotation = place.rotation;
+    this.x = place.x;
     this.spot = { page: place.page, part: place.part };
     parent.append(this.el);
     this.relayout();
@@ -86,7 +99,7 @@ export class PdfView {
   }
 
   place(): Place {
-    return { ...this.spot, zoom: this.zoom };
+    return { ...this.spot, x: this.x, zoom: this.zoom, rotation: this.rotation };
   }
 
   get pageCount() {
@@ -96,6 +109,28 @@ export class PdfView {
   /** The page at the top of the view, from 0. */
   get page() {
     return this.spot.page;
+  }
+
+  private track() {
+    this.spot = spotAt(this.layout!.boxes, this.el.scrollTop);
+    this.x = this.el.scrollLeft / this.layout!.width;
+  }
+
+  /** Scrolls sideways when the page is wider than the window. */
+  pan(step: number) {
+    this.el.scrollLeft += step * this.el.clientWidth * 0.1;
+  }
+
+  /** Turns every page a quarter, clockwise for a positive step; only the view changes. */
+  rotate(step: 1 | -1) {
+    if (!this.layout) return;
+    getSelection()!.removeAllRanges();
+    this.rotation = ((this.rotation + step + 4) % 4) as Rotation;
+    this.arrange();
+    this.el.scrollTop = scrollFor(this.layout.boxes, this.spot);
+    this.track();
+    this.schedule();
+    this.onMove();
   }
 
   private goto(spot: Spot) {
@@ -143,7 +178,7 @@ export class PdfView {
     const next = this.layout.boxes[n];
     this.el.scrollTop = next.top + partY * next.height - y;
     this.el.scrollLeft = left(this.layout) + partX * next.width - x;
-    this.spot = spotAt(this.layout.boxes, this.el.scrollTop);
+    this.track();
     this.schedule();
     this.onMove();
   }
@@ -153,13 +188,17 @@ export class PdfView {
     if (!el || !this.layout) return;
     const n = Number(el.dataset.page);
     const frame = el.getBoundingClientRect();
-    const x = (e.clientX - frame.left) / this.layout.scales[n];
-    const y = (e.clientY - frame.top) / this.layout.scales[n];
+    const box = this.layout.boxes[n];
+    const scale = this.layout.scales[n];
+    const [x, y] = unrotate(e.clientX - frame.left, e.clientY - frame.top, box.width, box.height, this.rotation)
+      .map((v) => v / scale);
     return this.links.get(n)?.find(({ rect: [x0, y0, x1, y1] }) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   }
 
   private follow(link: Link) {
-    const part = (link.top * this.layout!.scales[link.page]) / (this.layout!.boxes[link.page].height + GAP);
+    // On a turned page the target height is not a vertical position any more: go to the top of the page.
+    const top = this.rotation === 0 ? link.top : 0;
+    const part = (top * this.layout!.scales[link.page]) / (this.layout!.boxes[link.page].height + GAP);
     this.jump(link.page, part);
   }
 
@@ -174,13 +213,14 @@ export class PdfView {
       this.width = width;
       this.arrange();
       this.el.scrollTop = scrollFor(this.layout!.boxes, spot);
+      this.el.scrollLeft = this.x * this.layout!.width;
       this.spot = spot;
     }
     this.schedule();
   }
 
   private arrange() {
-    this.layout = layout(this.doc.pages, this.width, this.zoom);
+    this.layout = layout(this.doc.pages, this.width, this.zoom, this.rotation);
     this.content.style.height = `${this.layout.height}px`;
     this.content.style.width = `${this.layout.width}px`;
     for (const [n, view] of this.views) {
@@ -225,10 +265,13 @@ export class PdfView {
     const el = document.createElement("div");
     el.className = "page";
     el.dataset.page = String(n);
+    const turn = document.createElement("div");
+    turn.className = "turn";
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 0;
-    el.append(canvas);
-    const view: PageView = { el, canvas, layer: null, rendered: "" };
+    turn.append(canvas);
+    el.append(turn);
+    const view: PageView = { el, turn, canvas, layer: null, rendered: "" };
     // Keep DOM order equal to page order, so a selection across pages reads correctly.
     let next: number | undefined;
     for (const other of this.views.keys()) if (other > n && (next === undefined || other < next)) next = other;
@@ -242,6 +285,13 @@ export class PdfView {
   private position(n: number, view: PageView) {
     const box = this.layout!.boxes[n];
     Object.assign(view.el.style, { top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    const [width, height] = this.rotation % 2 ? [box.height, box.width] : [box.width, box.height];
+    const shift = ["0, 0", `${box.width}px, 0`, `${box.width}px, ${box.height}px`, `0, ${box.height}px`][this.rotation];
+    Object.assign(view.turn.style, {
+      width: `${width}px`,
+      height: `${height}px`,
+      transform: `translate(${shift}) rotate(${this.rotation * 90}deg)`,
+    });
   }
 
   /** Renders one page at a time, always the most needed one, so fast scrolling leaves no queue behind. */
@@ -319,7 +369,7 @@ export class PdfView {
     const end = document.createElement("div");
     end.className = "end";
     layer.append(end);
-    view.el.append(layer);
+    view.turn.append(layer);
     view.layer = layer;
   }
 
