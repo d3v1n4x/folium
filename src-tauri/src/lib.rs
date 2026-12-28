@@ -1,7 +1,10 @@
 pub mod db;
+pub mod epub;
+pub mod files;
 pub mod pdf;
 
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{
         Mutex,
@@ -10,7 +13,7 @@ use std::{
 };
 
 use db::{Db, Highlight, Place, Session};
-use pdf::{Docs, Line, Link, Listed, Mark, Pdf, PdfThread};
+use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
 use tauri::{Manager, State, WebviewWindowBuilder, http};
 
@@ -65,6 +68,32 @@ async fn page_marks(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Ve
 #[tauri::command]
 async fn highlight_list(pdfs: State<'_, PdfThread>, id: u32) -> Result<Vec<Listed>, String> {
     on_pdf_thread(&pdfs, move |docs| docs.get(&id).ok_or("closed")?.list().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn pdf_outline(pdfs: State<'_, PdfThread>, id: u32) -> Result<Vec<Item>, String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get(&id).ok_or("closed")?.outline()).await
+}
+
+#[tauri::command]
+async fn set_outline(pdfs: State<'_, PdfThread>, id: u32, items: Vec<Item>) -> Result<(), String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.set_outline(&items)).await
+}
+
+#[tauri::command]
+async fn page_find(pdfs: State<'_, PdfThread>, id: u32, page: i32, query: String) -> Result<Vec<Vec<[f32; 6]>>, String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        docs.get(&id).ok_or("closed")?.find(page, &query).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Writes changed entries into a book and returns its new content hash.
+#[tauri::command]
+async fn save_epub(path: String, hash: String, force: bool, files: BTreeMap<String, String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || epub::save(&path, &hash, force, files))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -267,6 +296,10 @@ pub fn run() {
             open_link,
             read_file,
             highlight_list,
+            pdf_outline,
+            set_outline,
+            page_find,
+            save_epub,
             book_highlights,
             save_highlights
         ])

@@ -1,4 +1,5 @@
-import type { EPUB, TocItem } from "../../vendor/foliate-js/epub.js";
+import type { EPUB } from "../../vendor/foliate-js/epub.js";
+import { type Entry, flatten } from "../bookmarks";
 
 /** The same range with both ends on text, which is all a CFI can record; null when it holds only spaces. */
 export function textRange(range: Range): Range | null {
@@ -38,28 +39,43 @@ export function textRects(range: Range): DOMRect[] {
   return rects;
 }
 
-const flatten = (items: TocItem[]): TocItem[] => items.flatMap((item) => [item, ...flatten(item.subitems ?? [])]);
-
-/** The last table of contents entry at or before a position. `docs` keeps the sections already parsed. */
-export async function chapterAt(book: EPUB, cfi: string, docs: Map<number, Promise<Document>>): Promise<string> {
+/**
+ * The table of contents entry that starts nearest at or before a position, however the entries are ordered.
+ * `docs` keeps the sections already parsed.
+ */
+export async function entryAt(book: EPUB, toc: Entry[], cfi: string, docs: Docs): Promise<Entry | null> {
   try {
     const { index, anchor } = book.resolveCFI(cfi);
-    if (!docs.has(index)) docs.set(index, book.sections[index].createDocument());
-    const doc = await docs.get(index)!;
+    const doc = await sectionDoc(book, docs, index);
     const range = (anchor as (doc: Document) => Range)(doc);
-    let label = "";
-    for (const item of flatten(book.toc ?? [])) {
-      const target = item.href ? book.resolveHref(item.href) : null;
-      if (!target || target.index > index) continue;
-      if (target.index === index && typeof target.anchor === "function") {
-        const element = target.anchor(doc) as Node | null | 0;
-        if (element && range.comparePoint(element, 0) > 0) continue;
-      }
-      label = item.label.trim();
+    // A page may start on the element around its first words: measure from the words.
+    const position = textRange(range) ?? range;
+    let found: { entry: Entry; index: number; start: Range } | null = null;
+    for (const { entry } of flatten(toc)) {
+      const target = entry.cfi ? book.resolveCFI(entry.cfi) : entry.href ? book.resolveHref(entry.href) : null;
+      if (!target || target.index > index || (found && target.index < found.index)) continue;
+      // An entry of an earlier section only competes by its section and its place in it.
+      const own = await sectionDoc(book, docs, target.index);
+      const at = typeof target.anchor === "function" ? (target.anchor(own) as Node | Range | null | 0) : null;
+      const start = own.createRange();
+      if (at instanceof Range) start.setStart(at.startContainer, at.startOffset);
+      else if (at) start.setStartBefore(at);
+      else start.setStart(own.documentElement, 0);
+      start.collapse(true);
+      if (target.index === index && position.compareBoundaryPoints(Range.START_TO_START, start) < 0) continue;
+      if (found && target.index === found.index && start.compareBoundaryPoints(Range.START_TO_START, found.start) < 0) continue;
+      found = { entry, index: target.index, start };
     }
-    return label;
+    return found?.entry ?? null;
   } catch (error) {
     console.warn(error);
-    return "";
+    return null;
   }
+}
+
+export type Docs = Map<number, Promise<Document>>;
+
+export function sectionDoc(book: EPUB, docs: Docs, index: number): Promise<Document> {
+  if (!docs.has(index)) docs.set(index, book.sections[index].createDocument());
+  return docs.get(index)!;
 }

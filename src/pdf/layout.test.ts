@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, layout, scrollFor, spotAt, unrotate, visible } from "./layout";
+import { GAP, layout, rotated, scrollFor, spotAt, unrotate, visible } from "./layout";
 
 describe("layout", () => {
   it("renders at 100% and shrinks pages wider than the view", () => {
@@ -38,5 +38,14 @@ describe("layout", () => {
     expect(visible(boxes, 0, 250)).toEqual([0, 2]);
     expect(visible(boxes, 50 * (100 + GAP), 100)).toEqual([50, 50]);
     expect(visible(boxes, 1e9, 100)).toEqual([99, 99]);
+  });
+});
+
+describe("rotated", () => {
+  it("is the reverse of unrotate", () => {
+    for (const rotation of [0, 1, 2, 3] as const) {
+      const [x, y] = rotated(3, 7, 100, 200, rotation);
+      expect(unrotate(x, y, 100, 200, rotation)).toEqual([3, 7]);
+    }
   });
 });

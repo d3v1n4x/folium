@@ -1,16 +1,21 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { showAddress } from "../address";
-import { type Highlights, hidePreview, showPreview, startCursor } from "../annotations";
+import { gap, type Highlights, hidePreview, showPreview, startCursor } from "../annotations";
+import { type Entry, flatten } from "../bookmarks";
 import { History } from "../history";
 import { openEditor, openNote } from "../palette";
+import { Search } from "../search";
 import type { Place, Viewer } from "../viewer";
-import { GAP, type Layout, layout, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
+import { GAP, type Layout, layout, rotated, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
 import { inQuad, type Line, type Position, type Quad, quadsBetween, textBetween, words } from "./text";
 
 interface Opened { id: number; pages: [number, number][] }
 interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
 interface Mark { id: number; quads: Quad[]; note: string }
-interface Listed { page: number; id: number; top: number; text: string; note: string }
+/** `[left, top, right, bottom]` in points from the page's top left. */
+type Rect = [number, number, number, number];
+interface Listed { page: number; id: number; rect: Rect; text: string; note: string }
+interface Match { page: number; quads: Quad[] }
 /** What the tabs on one document share: its highlights and whether they are saved. */
 interface Shared {
   refs: number;
@@ -28,6 +33,8 @@ interface PageView {
   layer: HTMLDivElement | null;
   /** A box over each highlight: tinted when inverted, outlined when selected. */
   outline: HTMLDivElement;
+  /** A box over each search match. */
+  found: HTMLDivElement;
   rendered: string;
 }
 
@@ -37,6 +44,15 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 8;
 const measure = document.createElement("canvas").getContext("2d")!;
 
+/** A box over one quad of a page shown at `scale`. */
+function quadBox([ulx, uly, urx, ury, llx, lly]: Quad, scale: number) {
+  const box = document.createElement("div");
+  const width = Math.hypot(urx - ulx, ury - uly) * scale;
+  const height = Math.hypot(llx - ulx, lly - uly) * scale;
+  box.style.cssText = `font-size:${height}px;left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
+  return box;
+}
+
 /** Continuous vertical scroll over one PDF; only the pages near the viewport exist in the DOM. */
 export class PdfView implements Viewer {
   /** Called after a document got or lost unsaved changes. */
@@ -45,6 +61,8 @@ export class PdfView implements Viewer {
   private selected?: { page: number; id: number };
   readonly el = document.createElement("div");
   private readonly content = document.createElement("div");
+  /** "current / total", over the bottom right corner. */
+  private readonly counter = document.createElement("div");
   private readonly views = new Map<number, PageView>();
   private readonly texts = new Map<number, Line[]>();
   private readonly links = new Map<number, Link[]>();
@@ -60,6 +78,7 @@ export class PdfView implements Viewer {
   private busy = false;
   private closed = false;
   private frame = 0;
+  private search?: Search<Match>;
   private readonly resize = new ResizeObserver(() => this.relayout());
 
   private constructor(private readonly doc: Opened, private readonly onError: (message: string) => void) {
@@ -69,6 +88,7 @@ export class PdfView implements Viewer {
     this.el.className = "scroll";
     this.el.tabIndex = -1;
     this.content.className = "pages";
+    this.counter.className = "counter";
     this.el.append(this.content);
     this.el.addEventListener("scroll", () => {
       if (this.layout) this.track();
@@ -110,7 +130,7 @@ export class PdfView implements Viewer {
     this.rotation = place.rotation;
     this.x = place.x;
     this.spot = { page: place.page, part: place.part };
-    parent.append(this.el);
+    parent.append(this.el, this.counter);
     this.relayout();
     this.resize.observe(this.el);
     this.el.focus();
@@ -122,6 +142,7 @@ export class PdfView implements Viewer {
     this.frame = 0;
     this.resize.disconnect();
     this.el.remove();
+    this.counter.remove();
     showAddress();
     hidePreview();
     this.content.replaceChildren();
@@ -156,22 +177,133 @@ export class PdfView implements Viewer {
 
   async highlights(): Promise<Highlights> {
     const list = await invoke<Listed[]>("highlight_list", { id: this.doc.id });
-    const rows = list.map(({ page, text, note, top }) => ({
+    const rows = list.map(({ page, text, note, rect }) => ({
       where: `p. ${page + 1}`,
       text: text.normalize("NFC"),
       note,
-      go: () => this.reveal(page, top),
+      go: () => this.reveal(page, rect),
     }));
     const selected = list.findIndex((m) => m.page === this.selected?.page && m.id === this.selected.id);
-    return { rows, start: startCursor(selected, list.map((m) => Math.sign(m.page - this.page))) };
+    const top = this.el.scrollTop;
+    const distances = list.map(({ page, rect }) => {
+      const at = this.placeRect(page, rect);
+      return at ? gap(at.top, at.bottom, top, top + this.el.clientHeight) : 0;
+    });
+    return { rows, start: startCursor(selected, distances) };
   }
 
-  /** Jumps so that a point of a page, `top` points down, is a quarter down the window. */
-  private reveal(page: number, top: number) {
+  /** Where a part of a page lies in the scrolled content. */
+  private placeRect(n: number, [x0, y0, x1, y1]: Rect) {
     if (!this.layout) return;
-    // On a turned page that height is not a vertical position any more: go to the top of the page.
-    const offset = this.rotation === 0 ? top * this.layout.scales[page] - this.el.clientHeight / 4 : 0;
-    this.jump(page, Math.max(0, offset) / (this.layout.boxes[page].height + GAP));
+    const box = this.layout.boxes[n];
+    const scale = this.layout.scales[n];
+    const a = rotated(x0 * scale, y0 * scale, box.width, box.height, this.rotation);
+    const b = rotated(x1 * scale, y1 * scale, box.width, box.height, this.rotation);
+    const left = (this.layout.width - box.width) / 2;
+    return {
+      left: left + Math.min(a[0], b[0]),
+      right: left + Math.max(a[0], b[0]),
+      top: box.top + Math.min(a[1], b[1]),
+      bottom: box.top + Math.max(a[1], b[1]),
+    };
+  }
+
+  /** Jumps so that a part of a page is a quarter down the window. */
+  private reveal(page: number, rect: Rect) {
+    const at = this.placeRect(page, rect);
+    if (!at) return;
+    const box = this.layout!.boxes[page];
+    const offset = Math.max(0, at.top - box.top - this.el.clientHeight / 4);
+    this.jump(page, offset / (box.height + GAP));
+    if (at.left < this.el.scrollLeft || at.right > this.el.scrollLeft + this.el.clientWidth) {
+      this.el.scrollLeft = at.left - this.el.clientWidth / 4;
+    }
+  }
+
+  private onScreen(page: number, rect: Rect) {
+    const at = this.placeRect(page, rect);
+    const { scrollTop: top, scrollLeft: left, clientWidth, clientHeight } = this.el;
+    return !!at && at.top >= top && at.bottom <= top + clientHeight && at.left >= left && at.right <= left + clientWidth;
+  }
+
+  async outline() {
+    const tree = await invoke<Entry[]>("pdf_outline", { id: this.doc.id });
+    // The one that starts nearest before, however the entries are ordered.
+    let current: Entry | null = null;
+    for (const { entry } of flatten(tree)) {
+      if (entry.page != null && entry.page <= this.page && entry.page >= (current?.page ?? 0)) current = entry;
+    }
+    return { tree, current };
+  }
+
+  async setOutline(tree: Entry[]) {
+    await invoke("set_outline", { id: this.doc.id, items: tree });
+    this.shared.dirty = true;
+    PdfView.onDirty();
+  }
+
+  async newEntry(): Promise<Entry> {
+    return { title: `Page ${this.page + 1}`, page: this.page, open: true, children: [] };
+  }
+
+  visit({ page, top }: Entry) {
+    if (page == null || !this.layout) return;
+    // As for a link: on a turned page that height is not a vertical position any more.
+    const offset = this.rotation === 0 ? (top ?? 0) * this.layout.scales[page] : 0;
+    this.jump(page, offset / (this.layout.boxes[page].height + GAP));
+  }
+
+  find(query: string, status: (text: string) => void) {
+    this.endFind();
+    const rectOf = ({ quads }: Match): Rect => {
+      const xs = quads.flatMap(([ulx, , urx, , llx]) => [ulx, urx, llx]);
+      const ys = quads.flatMap(([, uly, , ury, , lly]) => [uly, ury, lly]);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    };
+    const search: Search<Match> = new Search<Match>({
+      count: this.pageCount,
+      from: this.page,
+      find: async (page) => {
+        try {
+          const found = await invoke<Quad[][]>("page_find", { id: this.doc.id, page, query });
+          return found.map((quads) => ({ page, quads }));
+        } catch (error) {
+          if (!this.closed) this.onError(`Page ${page + 1}: ${error}`);
+          return [];
+        }
+      },
+      ahead: (match) => (this.placeRect(match.page, rectOf(match))?.top ?? 0) >= this.el.scrollTop,
+      show: (go) => {
+        const match = search.current;
+        if (go && match && !this.onScreen(match.page, rectOf(match))) this.reveal(match.page, rectOf(match));
+        for (const n of this.views.keys()) this.drawFound(n);
+      },
+      status,
+    });
+    this.search = search;
+    void search.run();
+  }
+
+  findStep(by: number) {
+    this.search?.step(by);
+  }
+
+  endFind() {
+    this.search?.cancel();
+    this.search = undefined;
+    for (const n of this.views.keys()) this.drawFound(n);
+  }
+
+  private drawFound(n: number) {
+    const view = this.views.get(n);
+    if (!view || !this.layout) return;
+    const scale = this.layout.scales[n];
+    const matches = this.search?.units[n] ?? [];
+    view.found.replaceChildren(...matches.flatMap((match) => match.quads.map((quad) => {
+      const box = quadBox(quad, scale);
+      box.classList.toggle("current", match === this.search!.current);
+      return box;
+    })));
   }
 
   /** Highlights the selected text, after asking for its note when wanted. */
@@ -228,28 +360,25 @@ export class PdfView implements Viewer {
       if (!this.closed) this.onError(`Page ${n + 1}: ${error}`);
       return;
     }
-    this.outline(n);
+    this.drawMarks(n);
   }
 
   private select(at: { page: number; id: number } | undefined) {
     const before = this.selected;
     this.selected = at;
-    if (before) this.outline(before.page);
-    if (at) this.outline(at.page);
+    if (before) this.drawMarks(before.page);
+    if (at) this.drawMarks(at.page);
   }
 
-  private outline(n: number) {
+  private drawMarks(n: number) {
     const view = this.views.get(n);
     if (!view || !this.layout) return;
     const scale = this.layout.scales[n];
     const selected = this.selected?.page === n ? this.selected.id : undefined;
     const marks = this.shared.marks.get(n) ?? [];
-    view.outline.replaceChildren(...marks.flatMap((mark) => mark.quads.map(([ulx, uly, urx, ury, llx, lly]) => {
-      const box = document.createElement("div");
+    view.outline.replaceChildren(...marks.flatMap((mark) => mark.quads.map((quad) => {
+      const box = quadBox(quad, scale);
       box.classList.toggle("selected", mark.id === selected);
-      const width = Math.hypot(urx - ulx, ury - uly) * scale;
-      const height = Math.hypot(llx - ulx, lly - uly) * scale;
-      box.style.cssText = `font-size:${height}px;left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
       return box;
     })));
   }
@@ -407,7 +536,8 @@ export class PdfView implements Viewer {
       this.position(n, view);
       view.layer?.remove();
       view.layer = null;
-      this.outline(n);
+      this.drawMarks(n);
+      this.drawFound(n);
     }
   }
 
@@ -428,6 +558,7 @@ export class PdfView implements Viewer {
 
   private update() {
     if (this.closed || !this.layout) return;
+    this.counter.textContent = `${this.page + 1} / ${this.pageCount}`;
     const order = this.wanted();
     const keep = new Set(order);
     const selection = getSelection();
@@ -452,9 +583,11 @@ export class PdfView implements Viewer {
     canvas.width = canvas.height = 0;
     const outline = document.createElement("div");
     outline.className = "outline";
-    turn.append(canvas, outline);
+    const found = document.createElement("div");
+    found.className = "found";
+    turn.append(canvas, outline, found);
     el.append(turn);
-    const view: PageView = { el, turn, canvas, layer: null, outline, rendered: "" };
+    const view: PageView = { el, turn, canvas, layer: null, outline, found, rendered: "" };
     // Keep DOM order equal to page order, so a selection across pages reads correctly.
     let next: number | undefined;
     for (const other of this.views.keys()) if (other > n && (next === undefined || other < next)) next = other;
@@ -463,7 +596,8 @@ export class PdfView implements Viewer {
     this.position(n, view);
     void this.loadText(n);
     void this.loadLinks(n);
-    if (this.shared.marks.has(n)) this.outline(n);
+    this.drawFound(n);
+    if (this.shared.marks.has(n)) this.drawMarks(n);
     else void this.loadMarks(n);
   }
 

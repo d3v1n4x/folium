@@ -1,12 +1,18 @@
+mod find;
+mod outline;
+
 use std::{
     collections::HashMap,
     fs,
     hash::{DefaultHasher, Hasher},
     io::Write,
-    path::Path,
     sync::mpsc,
     thread,
 };
+
+pub use outline::Item;
+
+use crate::files;
 
 use mupdf::{
     Colorspace, DestinationKind, Document, Matrix, Point, Quad, TextPageFlags,
@@ -17,9 +23,6 @@ use serde::Serialize;
 
 /// Upper bound for one rendered page, so a huge page or zoom cannot exhaust memory.
 const MAX_PIXELS: f32 = 32_000_000.0;
-
-/// The error of a save that would overwrite what another program wrote.
-pub const CHANGED: &str = "changed";
 
 /// A document held in memory, so no file handle keeps the file from being replaced.
 pub struct Pdf {
@@ -42,12 +45,13 @@ pub struct Mark {
     pub note: String,
 }
 
-/// A row of the highlight list; `top` is in points from the page's top.
+/// A row of the highlight list; `rect` is its bounding box `[left, top, right, bottom]` in points from the page's
+/// top left.
 #[derive(Serialize)]
 pub struct Listed {
     pub page: i32,
     pub id: i32,
-    pub top: f32,
+    pub rect: [f32; 4],
     pub text: String,
     pub note: String,
 }
@@ -68,6 +72,19 @@ fn covered(lines: &[Line], quads: &[[f32; 6]]) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn bounds(quads: &[[f32; 6]]) -> [f32; 4] {
+    quads.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |r, &[ulx, uly, urx, ury, llx, lly]| {
+        let xs = [ulx, urx, llx, urx + llx - ulx];
+        let ys = [uly, ury, lly, ury + lly - uly];
+        [
+            xs.into_iter().fold(r[0], f32::min),
+            ys.into_iter().fold(r[1], f32::min),
+            xs.into_iter().fold(r[2], f32::max),
+            ys.into_iter().fold(r[3], f32::max),
+        ]
+    })
+}
+
 fn hash(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     hasher.write(bytes);
@@ -86,23 +103,6 @@ fn quad6(q: Quad, x: f32, y: f32) -> [f32; 6] {
 
 fn find(page: &PdfPage, id: i32) -> Result<PdfAnnotation, String> {
     page.annotations().find(|a| a.xref().ok() == Some(id)).ok_or_else(|| "Highlight not found".into())
-}
-
-/// Writes through a temporary file next to `path`, returning what was written.
-fn write_beside(path: &str, fill: impl FnOnce(&str) -> Result<(), String>) -> Result<(String, Vec<u8>), String> {
-    let tmp = format!("{path}.folium-tmp");
-    let written = fill(&tmp).and_then(|_| {
-        let file = fs::OpenOptions::new().write(true).open(&tmp).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        fs::read(&tmp).map_err(|e| e.to_string())
-    });
-    match written {
-        Ok(bytes) => Ok((tmp, bytes)),
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
 }
 
 /// One line of text. `quads[i]` belongs to the i-th char of `text`: upper left, upper right and lower left
@@ -175,11 +175,11 @@ impl Pdf {
             list.extend(marks.into_iter().map(|m| Listed {
                 page,
                 id: m.id,
-                top: m.quads.iter().map(|q| q[1]).fold(f32::MAX, f32::min),
+                rect: bounds(&m.quads),
                 text: covered(&lines, &m.quads),
                 note: m.note,
             }));
-            list[from..].sort_by(|a, b| a.top.total_cmp(&b.top));
+            list[from..].sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
         }
         Ok(list)
     }
@@ -226,19 +226,8 @@ impl Pdf {
         if !self.dirty {
             return Ok(());
         }
-        const REFUSED: &str = "Cannot save: the file is locked or read-only";
-        match fs::metadata(&self.path) {
-            Ok(meta) if meta.permissions().readonly() => return Err(REFUSED.into()),
-            Ok(_) => {
-                let current = fs::read(&self.path).map_err(|_| REFUSED)?;
-                if !force && hash(&current) != self.disk {
-                    return Err(CHANGED.into());
-                }
-            }
-            Err(_) if !force && !Path::new(&self.path).exists() => return Err(CHANGED.into()),
-            Err(_) => {}
-        }
-        let (tmp, bytes) = write_beside(&self.path, |tmp| {
+        files::check_writable(&self.path, force, |current| hash(current) == self.disk)?;
+        let (tmp, bytes) = files::write_beside(&self.path, |tmp| {
             let mut options = PdfWriteOptions::default();
             if self.doc.can_be_saved_incrementally() {
                 // An incremental save appends to what is already there.
@@ -251,10 +240,7 @@ impl Pdf {
         let doc = load(&bytes).map_err(|e| e.to_string())?;
         self.doc = doc;
         self.bytes = bytes;
-        if fs::rename(&tmp, &self.path).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err(REFUSED.into());
-        }
+        files::replace(&tmp, &self.path)?;
         self.disk = hash(&self.bytes);
         self.dirty = false;
         Ok(())
@@ -378,7 +364,10 @@ impl PdfThread {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::files::CHANGED;
 
     fn fixture(name: &str) -> String {
         format!("{}/../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))

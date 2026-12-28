@@ -23,6 +23,8 @@ tauri-plugin-dialog = "2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+unicode-normalization = "0.1.26"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

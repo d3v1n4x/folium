@@ -8,17 +8,17 @@ export interface Row {
 }
 export interface Highlights { rows: Row[]; start: number }
 
+/** How far apart two stretches of a document are; 0 when they touch. */
+export const gap = (from: number, to: number, viewFrom: number, viewTo: number) =>
+  Math.max(0, from - viewTo, viewFrom - to);
+
 /**
- * Where the list's cursor starts: on the selected highlight, otherwise on the first of the current page, else the
- * next one after it, else the last. `sides[i]` says whether row i is before (-1), on (0) or after (1) that page.
+ * Where the list's cursor starts: on the selected highlight, otherwise on the nearest to what is on screen.
+ * `distances[i]` is how far row i is from it, before or after; of equally near rows the first wins.
  */
-export function startCursor(selected: number, sides: number[]): number {
+export function startCursor(selected: number, distances: number[]): number {
   if (selected >= 0) return selected;
-  for (const side of [0, 1]) {
-    const i = sides.indexOf(side);
-    if (i >= 0) return i;
-  }
-  return Math.max(0, sides.length - 1);
+  return Math.max(0, distances.indexOf(Math.min(...distances)));
 }
 
 let tip: HTMLDivElement | undefined;

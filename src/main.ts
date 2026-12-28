@@ -8,7 +8,8 @@ import type { Command } from "./commands";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
-import { ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSwitcher } from "./palette";
+import { ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch, openSwitcher } from "./palette";
+import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
 import { DoubleShift } from "./shift";
 import { Tabs, tabNames } from "./tabs";
@@ -172,21 +173,13 @@ function discard(tab: Tab): Saved {
 async function closeTab() {
   const tab = tabs.current;
   if (!tab) return;
-  const twin = tabs.items.find((t) => t !== tab && samePath(t, tab));
-  if (!twin) {
-    if (!(await settle(tab)) || tabs.current !== tab) return;
-  } else if (!twin.view && tab.view?.dirty) {
-    // The other tab on this file has not loaded it yet: hand it this view, which keeps the changes.
-    twin.view = tab.view;
-    twin.loading = tab.loading;
-    twin.place = placeOf(twin);
-    const last = saved(tab);
-    tab.view.unmount();
-    if (shown === tab.view) shown = null;
-    tab.view = undefined;
-    tabs.close(tabs.active, last);
-    void show();
-    return saveSoon();
+  if (!(await settle(tab)) || tabs.current !== tab) return;
+  // Discarded changes are shared by every tab on the file: the others load it afresh.
+  if (tab.view?.dirty) {
+    for (const twin of tabs.items.filter((t) => t !== tab && samePath(t, tab) && t.view)) {
+      discard(twin);
+      twin.loading = undefined;
+    }
   }
   tabs.close(tabs.active, discard(tab));
   void show();
@@ -274,6 +267,40 @@ async function highlightList() {
   }
 }
 
+function searchFile() {
+  const view = shown;
+  if (!view) return;
+  const status = openSearch(
+    (query) => view.find(query, status),
+    (by) => view.findStep(by),
+    () => {
+      view.endFind();
+      focusContent();
+    },
+  );
+}
+
+async function bookmarks() {
+  const view = shown;
+  if (!view) return;
+  try {
+    await openBookmarks(view, focusContent, () => shown === view && !modal());
+  } catch (error) {
+    toast(String(error));
+  }
+}
+
+async function bookmarkHere() {
+  const view = shown;
+  if (!view) return;
+  try {
+    const { title } = await addBookmark(view);
+    toast(`Bookmark added: ${title}`);
+  } catch (error) {
+    toast(String(error));
+  }
+}
+
 /** The open tabs, most recently used first. */
 function switcher() {
   const titles = names();
@@ -311,6 +338,9 @@ const commands: Command[] = [
   { key: "KeyU", file: true, run: () => shown?.editNote() },
   { key: "KeyD", file: true, run: () => shown?.deleteSelected() },
   { title: "highlights", key: "Ctrl+KeyL", file: true, run: () => void highlightList() },
+  { title: "search in file", key: "Ctrl+KeyF", file: true, run: searchFile },
+  { title: "bookmarks", key: "Ctrl+KeyB", file: true, run: () => void bookmarks() },
+  { key: "Ctrl+KeyD", file: true, run: () => void bookmarkHere() },
   { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
   { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true, run: goToPage },
   { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.rotate(-1) },

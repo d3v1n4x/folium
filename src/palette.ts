@@ -16,7 +16,7 @@ export const modal = () => held;
 export const closeBox = () => close?.();
 
 /** An empty box over the content; a click outside closes it, unless it keeps itself. */
-function frame(onClose: () => void, keep = false) {
+export function frame(onClose: () => void, keep = false) {
   closeBox();
   const el = document.createElement("div");
   el.className = "box";
@@ -60,7 +60,7 @@ const run = (item: Item | undefined) => {
 };
 
 /** Rows for the items, one of them selected. */
-function list(parent: HTMLElement, clickable = true) {
+function list(parent: HTMLElement) {
   const el = document.createElement("ul");
   parent.append(el);
   let items: Item[] = [];
@@ -86,7 +86,7 @@ function list(parent: HTMLElement, clickable = true) {
           detail.textContent = item.detail;
           row.append(detail);
         }
-        if (clickable) row.addEventListener("click", () => run(item));
+        row.addEventListener("click", () => run(item));
         return row;
       }));
       selected = 0;
@@ -162,11 +162,11 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
   el.focus();
 }
 
-/** A list walked with Up/Down and picked with Enter only; Esc closes it. */
+/** A list walked with Up/Down and picked with Enter or a click; Esc closes it. */
 export function openList(items: Item[], start: number, onClose: () => void) {
   const el = frame(onClose);
   el.classList.add("marks");
-  const rows = list(el, false);
+  const rows = list(el);
   rows.show(items, start);
   el.tabIndex = -1;
   el.addEventListener("keydown", (e) => {
@@ -224,6 +224,29 @@ export function openNote(text: string, onClose: () => void) {
     if (e.code === "Escape") closeBox();
   });
   el.focus();
+}
+
+/** Enter searches, then Enter / Shift+Enter walk the matches. Returns where to write "current / total". */
+export function openSearch(onFind: (query: string) => void, onStep: (by: number) => void, onClose: () => void) {
+  const { el, input } = box(onClose);
+  el.classList.add("find");
+  const count = document.createElement("span");
+  el.append(count);
+  let searched: string | null = null;
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.ctrlKey && e.code === "KeyF") {
+      e.preventDefault();
+      return input.select();
+    }
+    if (e.code !== "Enter" && e.code !== "NumpadEnter") return;
+    e.preventDefault();
+    if (input.value === searched) return onStep(e.shiftKey ? -1 : 1);
+    searched = input.value;
+    count.textContent = "";
+    onFind(searched);
+  });
+  return (text: string) => (count.textContent = text);
 }
 
 export function openPageBox(current: number, total: number, onPage: (page: number) => void, onClose: () => void) {

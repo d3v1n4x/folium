@@ -35,7 +35,8 @@ Chat with the user in casual Vietnamese. When revising something they already re
   Disable WebView2 browser accelerator keys and built-in zoom.
 - **Commands:** one command registry used by both the keymap and the Shift Shift palette.
 
-Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `effects`),
+Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `panel`,
+`search`, `effects`),
 `src-tauri/src/` (`pdf`, `epub`, `db`, `files`), `vendor/`, `fixtures/` (small PDF/EPUB files with Vietnamese text).
 
 ## Verification for every slice
@@ -188,35 +189,57 @@ cursor as in SPEC.
 
 **User test:** annotate an EPUB, save, rename the file, reopen; walk the list with arrows and Enter.
 
-## Slice 5b: feedback on slice 5. State: todo
+## Slice 5b: feedback on slice 5. State: done
 **Build:**
-- Ctrl+L list: a click on a row jumps, like Enter (`openList` in `palette.ts` turns clicks off).
+- Ctrl+L list: a click on a row jumps, like Enter.
 - Starting cursor, PDF and EPUB: the selected highlight, otherwise the one nearest to what is on screen, before or
-  after (`startCursor` in `annotations.ts` now takes the first on the current page, else the next, else the last).
-  Nearness must be a distance in the document, not only a before/on/after side.
-- Fix: in EPUB the user sees the cursor always start on the first row. Not investigated; reproduce it in the real app
-  first (a short run on `fixtures/sample.epub` did start on the last row with all highlights behind).
-- Fix: in PDF the user sees only an earlier highlight taken as the nearest.
+  after. Nearness must be a distance in the document, not only a before/on/after side.
+- Fix: in EPUB the cursor always started on the first row.
+- Fix: in PDF only an earlier highlight was taken as the nearest.
 
 **Done:** tests for the nearest rule (before, after, on screen) for both formats.
+**Notes:**
+- Distance is content pixels in a PDF, characters of the section texts in an EPUB.
+- A highlight clicked earlier stays selected while off screen, and the cursor then starts on it.
 **User test:** open the list between two highlights, closer to one then to the other, in a PDF and an EPUB; click a row.
 
-## Slice 6: bookmarks. State: todo
+## Slice 6: bookmarks. State: done
 **Build:** Ctrl+B panel, Ctrl+D, F2, Delete, jump, drag and drop (reorder and nest). A new entry goes right after the
 section being read, at the same level. Written on Ctrl+S.
-**PDF:** `set_outlines` replaces the whole tree; test that destinations survive a round-trip. If they do not, edit the
-outline objects directly.
+**PDF:** edit the outline objects directly, so destinations survive a round-trip.
 **EPUB:** rewrite `nav.xhtml` and/or `toc.ncx` (create one if the book has none), copy other zip entries unchanged,
 keep `mimetype` first and uncompressed. A bookmark in the middle of a chapter needs a target: add an invisible `id`
 attribute to the element at the top of the page.
 **Done:** save-reopen tests for add, rename, delete, move on both formats.
+**Notes:**
+- PDF outline objects are edited directly (`pdf/outline.rs`): entries keep their destination and style.
+- EPUB: the frontend builds the new navigation files (`epub/toc.ts`), Rust copies the zip around them (`epub.rs`).
+  Rewritten entries are kept in memory (`Shared.written`) so other tabs do not save over them with old ones.
+- Drag and drop is done with mouse events: the webview's HTML drag and drop is taken by Tauri.
+- A new bookmark is named `Page N` (PDF) or by the words of the element (EPUB); Ctrl+D with the panel closed only
+  shows a toast. The section being read is the entry that starts nearest before, whatever the order of the tree.
 **User test:** reorganize a table of contents, save, check it in another reader.
 
-## Slice 7: search. State: todo
+## Slice 7: search. State: done
 **Build:** Ctrl+F for PDF (MuPDF text) and EPUB (own walk over spine sections; foliate's search is very slow), match
 highlighting, Enter / Shift+Enter, jumps enter the history. Compare NFC-normalized lowercase text.
 **Done:** tests with Vietnamese upper/lower case and diacritics.
+**Notes:**
+- The PDF is matched in Rust (`pdf/find.rs`), one page per job; the EPUB in `search.ts`. Both fold the same way.
+- The search box closes (and the highlighting goes) on Esc or a click outside, like the other boxes.
 **User test:** search a long PDF and EPUB; the UI stays responsive.
+
+## Slice 7b: feedback on slices 5b to 7. State: awaiting user test
+**Build:**
+- Closing one of two tabs on a file with unsaved changes asks Save/Discard too (it was the only close that did not);
+  Discard closes that tab and reloads the others from disk.
+- PDF: "current / total" page number at the bottom right.
+
+**Notes:**
+- Reported as "closing a changed EPUB does not ask". Ctrl+W, Ctrl+K W, Ctrl+Q and the window's close button did ask
+  in the real app; only the two-tab case did not. If it is seen again, ask how the file was closed.
+
+**User test:** open a changed EPUB twice, close one tab (Save, Discard, Esc); scroll a PDF and watch the number.
 
 ## Slice 8: snow. State: todo
 **Build:** everything in SPEC "Snow effect". The canvas lets pointer events through; consume a mouse press only when it

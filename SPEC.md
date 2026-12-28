@@ -50,15 +50,17 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - Ctrl+C copies the selected text.
 
 ## Search
-- Ctrl+F searches the current file. Enter / Shift+Enter: next / previous match.
+- Ctrl+F searches the current file. Enter / Shift+Enter: next / previous match, with "current / total" shown.
+  Matches are highlighted until the box is closed (Esc or a click outside). Jumps to a match enter the jump history.
 - Case-insensitive; diacritics must match exactly.
 
 ## Saving
 - Bookmark and highlight/note changes, for PDF and EPUB, are written **only on Ctrl+S**, for the current file.
-- Unsaved files are marked with `*`. Closing such a file or the app asks **Save** / **Discard**; Esc cancels (there is no
-  Cancel option).
-  A crash loses unsaved changes.
-- The same file open in two tabs shares its changes.
+- Unsaved files are marked with `*`. Closing a tab of such a file, or the app, asks **Save** / **Discard**; Esc
+  cancels (there is no Cancel option). PDF and EPUB alike, wherever the change is stored. A crash loses unsaved
+  changes.
+- The same file open in two tabs shares its changes: closing one of them asks too, and **Discard** drops the changes
+  for both.
 - Writes are safe (temporary file, then replace).
 - Locked or read-only file: show an error and keep the changes in memory. A later save succeeds once the cause is
   gone.
@@ -69,8 +71,9 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
   and changes are written into the file, for PDF and for EPUB (standard EPUB navigation).
 - Drag and drop reorders entries and changes parent/child hierarchy.
 - Ctrl+D adds a bookmark at the current page. F2 renames. Delete removes the entry and its children.
-- Up/Down and Enter, or a click, jumps to an entry.
-- Accepted limitation: editing a PDF outline drops the colour / bold styling of the original entries.
+- Up/Down and Enter, or a click, jumps to an entry and closes the panel.
+- A new bookmark goes right after the section being read, at the same level. It is named `Page N` in a PDF and by
+  the first words on the page in an EPUB.
 
 ## Highlights and notes
 - Select text, press **H**: highlight. Press **N**: highlight with a note.
@@ -92,7 +95,8 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 
 ## Appearance
 - With no file open: completely empty, **only Matrix digital rain**. No text, no hints.
-- No toolbar, menu, tab bar or status line: only the content. Errors appear as a short toast. UI text in English.
+- No toolbar, menu, tab bar or status line: only the content, plus, for a PDF, a small **current / total** page number
+  at the bottom right (the page at the top of the view). Errors appear as a short toast. UI text in English.
 - Terminal-style monospace font (JetBrains Mono).
 - Theme: **auto** (follows Windows, the default), **dark** or **light**, picked through the `theme` command; the choice
   is remembered. Dark: black background, green/white text. Light: white background, black text.

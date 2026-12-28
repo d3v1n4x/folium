@@ -16,6 +16,14 @@ export function unrotate(x: number, y: number, width: number, height: number, ro
   return [x, y];
 }
 
+/** The reverse of `unrotate`: where a point of the upright page shows in its turned box. */
+export function rotated(x: number, y: number, width: number, height: number, rotation: Rotation): [number, number] {
+  if (rotation === 1) return [width - y, x];
+  if (rotation === 2) return [width - x, height - y];
+  if (rotation === 3) return [y, height - x];
+  return [x, y];
+}
+
 /** Stacks the pages at 100%, shrinking those wider than the viewport, then applies the zoom. */
 export function layout(pages: [number, number][], viewWidth: number, zoom = 1, rotation: Rotation = 0): Layout {
   const scales: number[] = [];

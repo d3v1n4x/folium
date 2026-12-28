@@ -1,0 +1,100 @@
+/** NFC lower case with runs of spaces as one, and for each unit the stretch of the source it came from. */
+export function fold(source: string) {
+  let text = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  // A letter and the marks typed after it compose together.
+  for (const { 0: cluster, index } of source.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
+    let out = /^\s+$/.test(cluster) ? " " : cluster.normalize("NFC").toLowerCase();
+    if (out === " " && text.endsWith(" ")) {
+      ends[ends.length - 1] = index + cluster.length;
+      out = "";
+    }
+    text += out;
+    for (let i = 0; i < out.length; i++) {
+      starts.push(index);
+      ends.push(index + cluster.length);
+    }
+  }
+  return { text, starts, ends };
+}
+
+/** Where `query` occurs in `source`, ignoring case but not diacritics. */
+export function findAll(source: string, query: string): [number, number][] {
+  const needle = fold(query.trim()).text;
+  const found: [number, number][] = [];
+  if (!needle) return found;
+  const { text, starts, ends } = fold(source);
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
+    found.push([starts[i], ends[i + needle.length - 1]]);
+  }
+  return found;
+}
+
+export interface Source<M> {
+  /** Pages or sections, and the one being read. */
+  count: number;
+  from: number;
+  find(unit: number): Promise<M[]>;
+  /** Whether a match of the unit being read is at or after what is on screen. */
+  ahead(match: M): boolean;
+  /** Draws the matches again; `go` brings the current one on screen. */
+  show(go: boolean): void;
+  status(text: string): void;
+}
+
+/** One search: fills unit by unit from where the reader is, so the first match shows long before the last. */
+export class Search<M> {
+  readonly units: M[][] = [];
+  current?: M;
+  private cancelled = false;
+  private done = false;
+
+  constructor(private readonly source: Source<M>) {}
+
+  private get all(): M[] {
+    return this.units.flat();
+  }
+
+  async run() {
+    const { count, from } = this.source;
+    for (let k = 0; k < count && !this.cancelled; k++) {
+      const unit = (from + k) % count;
+      const found = await this.source.find(unit);
+      if (this.cancelled) return;
+      this.units[unit] = found;
+      const first = this.current ? undefined : k === 0 ? found.find((m) => this.source.ahead(m)) : found[0];
+      if (first !== undefined) this.current = first;
+      if (found.length) this.source.show(first !== undefined);
+      this.report();
+    }
+    if (this.cancelled) return;
+    this.done = true;
+    // Only matches behind the reader, in the unit being read.
+    if (this.current === undefined && this.all.length) {
+      this.current = this.all[0];
+      this.source.show(true);
+    }
+    this.report();
+  }
+
+  /** The next or previous match, round and round. */
+  step(by: number) {
+    const all = this.all;
+    if (!all.length) return;
+    const at = this.current === undefined ? (by > 0 ? -1 : 0) : all.indexOf(this.current);
+    this.current = all[(at + by + all.length) % all.length];
+    this.source.show(true);
+    this.report();
+  }
+
+  cancel() {
+    this.cancelled = true;
+  }
+
+  private report() {
+    const all = this.all;
+    const at = this.current === undefined ? 0 : all.indexOf(this.current) + 1;
+    this.source.status(`${at} / ${all.length}${this.done ? "" : "…"}`);
+  }
+}

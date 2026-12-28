@@ -2,6 +2,8 @@
 declare module "*foliate-js/epub.js" {
   export interface Anchor { index: number; anchor?: ((doc: Document) => unknown) | number }
   export interface Section {
+    /** Path of its file in the book. */
+    id: string;
     linear?: string;
     cfi: string;
     resolveHref(href: string): string;
@@ -29,9 +31,9 @@ declare module "*foliate-js/epubcfi.js" {
 }
 declare module "*foliate-js/overlayer.js" {
   export class Overlayer {
-    add(key: number, range: Range, draw: (rects: Iterable<DOMRect>, options?: { selected?: boolean }) => SVGElement, options?: object): void;
-    remove(key: number): void;
-    hitTest(point: { x: number; y: number }): [number?, Range?];
+    add(key: number | string, range: Range, draw: (rects: Iterable<DOMRect>, options?: { selected?: boolean }) => SVGElement, options?: object): void;
+    remove(key: number | string): void;
+    hitTest(point: { x: number; y: number }): [(number | string)?, Range?];
   }
 }
 declare module "*foliate-js/vendor/zip.js" {

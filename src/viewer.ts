@@ -1,4 +1,5 @@
 import type { Highlights } from "./annotations";
+import type { Entry } from "./bookmarks";
 
 /** Where a file is being read. `x` is the horizontal scroll as a fraction of the content width. */
 export interface Place {
@@ -37,4 +38,15 @@ export interface Viewer {
   editNote(): void;
   deleteSelected(): void;
   highlights(): Promise<Highlights>;
+  /** The table of contents, and the entry of the section being read. */
+  outline(): Promise<{ tree: Entry[]; current: Entry | null }>;
+  /** Takes over an edited tree; it is written on save. */
+  setOutline(tree: Entry[]): Promise<void>;
+  /** A bookmark at what is on screen. */
+  newEntry(): Promise<Entry>;
+  visit(entry: Entry): void;
+  /** Searches the file; matches are highlighted and `status` gets "current / total". */
+  find(query: string, status: (text: string) => void): void;
+  findStep(by: number): void;
+  endFind(): void;
 }
