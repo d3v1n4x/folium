@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
 import { rain } from "./effects/rain";
+import { createSnow } from "./effects/snow";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
 import { ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch, openSwitcher } from "./palette";
@@ -18,7 +19,7 @@ import type { Place, Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
 interface Tab extends Saved { view?: Viewer; loading?: Promise<Viewer> }
-interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
+interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number; snow: boolean }
 
 /** Indexes are what the session stores. */
 const THEMES = [null, "dark", "light"] as const;
@@ -27,12 +28,28 @@ const THEME_NAMES = ["auto", "dark", "light"];
 const tabs = new Tabs<Tab, Saved>();
 let invert = false;
 let theme = 0;
+let snowing = false;
 /** Nothing is saved before the stored session has been read. */
 let restored = false;
 let shown: Viewer | null = null;
 let stopRain: (() => void) | null = null;
 let minimized = false;
 let saveTimer = 0;
+
+const snow = createSnow(document.body);
+// Registered before any other handler of these, so a press on a pile reaches nothing else.
+addEventListener("mousedown", snow.press, true);
+addEventListener("click", snow.click, true);
+addEventListener("mousemove", snow.move, true);
+addEventListener("mouseup", snow.release, true);
+
+const snowButton = document.createElement("div");
+snowButton.className = "flake";
+snowButton.textContent = "\u{2744}\u{FE0E}";
+snowButton.addEventListener("mousedown", (e) => e.preventDefault()); // the focus stays in the content
+snowButton.addEventListener("click", () => {
+  if (!modal()) toggleSnow();
+});
 
 const placeOf = (tab: Tab) => tab.view?.place() ?? tab.place;
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
@@ -97,13 +114,27 @@ async function settleAll() {
 function save() {
   clearTimeout(saveTimer);
   if (!restored) return Promise.resolve();
-  const session: Session = { tabs: tabs.items.map(saved), active: tabs.active, invert, theme };
+  const session: Session = { tabs: tabs.items.map(saved), active: tabs.active, invert, theme, snow: snowing };
   return invoke("save_session", { session }).catch((error) => toast(String(error)));
 }
 
 function saveSoon() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(save, 300);
+}
+
+/** Snow and its button are there only with a file open; it rests while the window is minimized. */
+function updateSnow() {
+  snow.set(!snowing || !tabs.current ? "off" : minimized ? "paused" : "on");
+  snowButton.classList.toggle("on", snowing);
+  if (tabs.current) document.body.append(snowButton);
+  else snowButton.remove();
+}
+
+function toggleSnow() {
+  snowing = !snowing;
+  updateSnow();
+  saveSoon();
 }
 
 /** The rain runs only while nothing is open and the window can be seen. */
@@ -125,6 +156,7 @@ async function show() {
   }
   updateTitle();
   updateRain();
+  updateSnow();
   if (!tab) return;
   try {
     tab.loading ??= openView(tab.path);
@@ -347,6 +379,7 @@ const commands: Command[] = [
   { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, pdf: true, run: () => pdf()?.rotate(1) },
   { title: "invert", key: "KeyI", run: () => (setInvert(!invert), saveSoon()) },
   { title: "theme", run: chooseTheme },
+  { title: "snow", file: true, run: toggleSnow },
   { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
   { key: "Ctrl+Tab", file: true, run: switcher },
   { key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
@@ -430,6 +463,7 @@ async function restore() {
     tabs.active = session.active;
     setInvert(session.invert);
     setTheme(session.theme);
+    snowing = session.snow;
     if (missing.length) toast(`Missing, not restored: ${missing.map(fileName).join(", ")}`);
   } catch (error) {
     toast(String(error));
@@ -442,6 +476,7 @@ async function restore() {
 void getCurrentWindow().onResized(async () => {
   minimized = await getCurrentWindow().isMinimized();
   updateRain();
+  updateSnow();
 });
 
 // The rain keeps a faded trail in the old colours, so start it again when the theme changes.

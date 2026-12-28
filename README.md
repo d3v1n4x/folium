@@ -2,14 +2,14 @@
 
 A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no sync, no cloud.
 
-**Status:** in development. Snow and the release build are still to do (see [PLAN.md](PLAN.md)).
+**Status:** in development. The release build is still to do (see [PLAN.md](PLAN.md)).
 
 ## Features
 - PDF with continuous scroll, EPUB always as two pages
 - No toolbar, menu or tab bar: Shift Shift command palette, keyboard navigation
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB)
 - Editable table of contents and bookmarks, written into the file
-- Search, dark/light theme following Windows, Matrix rain, snow (planned)
+- Search, dark/light theme following Windows, Matrix rain, snow
 
 See [SPEC.md](SPEC.md) for the requirements and [PLAN.md](PLAN.md) for progress.
 

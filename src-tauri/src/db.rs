@@ -42,6 +42,7 @@ pub struct Session {
     pub invert: bool,
     /// 0 follows Windows, 1 dark, 2 light.
     pub theme: u8,
+    pub snow: bool,
 }
 
 impl Session {
@@ -188,6 +189,7 @@ impl Db {
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('active', ?1)", [session.active as i64])?;
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('invert', ?1)", [session.invert])?;
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('theme', ?1)", [session.theme])?;
+        tx.execute("INSERT OR REPLACE INTO settings VALUES ('snow', ?1)", [session.snow])?;
         tx.commit()?;
         // The active tab goes last, so it wins when the same file is open twice.
         let active = session.tabs.get(session.active);
@@ -212,6 +214,7 @@ impl Db {
             active: setting("active")? as usize,
             invert: setting("invert")? != 0,
             theme: setting("theme")? as u8,
+            snow: setting("snow")? != 0,
         })
     }
 }
@@ -229,7 +232,7 @@ mod tests {
     fn session_round_trip() {
         let file = std::env::temp_dir().join("folium-session-test.db");
         let _ = std::fs::remove_file(&file);
-        let session = Session { tabs: vec![tab("a", 3), tab("b", 0), tab("a", 9)], active: 0, invert: true, theme: 2 };
+        let session = Session { tabs: vec![tab("a", 3), tab("b", 0), tab("a", 9)], active: 0, invert: true, theme: 2, snow: true };
         Db::open(&file).unwrap().save(&session).unwrap();
         let db = Db::open(&file).unwrap();
         assert_eq!(db.load().unwrap(), session);

@@ -229,7 +229,7 @@ highlighting, Enter / Shift+Enter, jumps enter the history. Compare NFC-normaliz
 - The search box closes (and the highlighting goes) on Esc or a click outside, like the other boxes.
 **User test:** search a long PDF and EPUB; the UI stays responsive.
 
-## Slice 7b: feedback on slices 5b to 7. State: awaiting user test
+## Slice 7b: feedback on slices 5b to 7. State: done
 **Build:**
 - Closing one of two tabs on a file with unsaved changes asks Save/Discard too (it was the only close that did not);
   Discard closes that tab and reloads the others from disk.
@@ -241,10 +241,14 @@ highlighting, Enter / Shift+Enter, jumps enter the history. Compare NFC-normaliz
 
 **User test:** open a changed EPUB twice, close one tab (Save, Discard, Esc); scroll a PDF and watch the number.
 
-## Slice 8: snow. State: todo
+## Slice 8: snow. State: done
 **Build:** everything in SPEC "Snow effect". The canvas lets pointer events through; consume a mouse press only when it
 starts on a pile.
 **Done:** tests for pile accumulation / removal logic; CPU is idle when off or minimized.
+**Notes:**
+- `effects/pile.ts` is the tested logic, `effects/snow.ts` the canvas and pointer. Its mouse listeners are registered
+  before all others (capture), so a press on a pile and its click reach nothing else.
+- Pointer moves and clicks inside an EPUB page are forwarded to the app, in window coordinates.
 **User test:** toggle it, let it pile up, blow, sweep, roll and throw; select text while it snows.
 
 ## Slice 9: release. State: todo
