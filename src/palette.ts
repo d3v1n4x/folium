@@ -123,6 +123,23 @@ export function openPalette(items: Item[], onClose: () => void) {
   filter();
 }
 
+/** A short list to pick from, starting on the current value. */
+export function openChoice(items: Item[], current: number, onClose: () => void) {
+  const el = frame(onClose);
+  const rows = list(el);
+  rows.show(items, current);
+  el.tabIndex = -1;
+  el.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.code === "ArrowDown") rows.move(1);
+    else if (e.code === "ArrowUp") rows.move(-1);
+    else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
+    else if (e.code === "Escape") closeBox();
+  });
+  el.focus();
+}
+
 export function openPageBox(current: number, total: number, onPage: (page: number) => void, onClose: () => void) {
   const { el, input } = box(onClose);
   el.classList.add("goto");

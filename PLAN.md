@@ -119,7 +119,7 @@ text quads, link scheme filter, deduplicated missing list.
 **User test:** switch with Ctrl+Tab; open several files at once, one twice; close and reopen; zoom, pan, rotate,
 restart and check the view returns; Ctrl+click an external link; cycle the theme; Ctrl+Q.
 
-## Slice 2c: feedback on slice 2b. State: todo
+## Slice 2c: feedback on slice 2b. State: done
 **Build:**
 - Reopen closed tab moves from Ctrl+Shift+Tab to Ctrl+Shift+T (also with no file open).
 - Close all: Ctrl+K then W (with or without Ctrl on the W; Ctrl+W right after Ctrl+K must not close just one tab),

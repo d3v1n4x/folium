@@ -6,8 +6,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
 import { rain } from "./effects/rain";
-import { keyId } from "./keymap";
-import { boxOpen, closeBox, type Item, openPageBox, openPalette, openSwitcher } from "./palette";
+import { Chord, CLOSE_ALL, keyId } from "./keymap";
+import { boxOpen, closeBox, type Item, openChoice, openPageBox, openPalette, openSwitcher } from "./palette";
 import { type Place, PdfView } from "./pdf/view";
 import { DoubleShift } from "./shift";
 import { Tabs, tabNames } from "./tabs";
@@ -19,6 +19,7 @@ interface Session { tabs: Saved[]; active: number; invert: boolean; theme: numbe
 
 /** Indexes are what the session stores. */
 const THEMES = [null, "dark", "light"] as const;
+const THEME_NAMES = ["auto", "dark", "light"];
 
 const tabs = new Tabs<Tab, Saved>();
 let invert = false;
@@ -100,16 +101,31 @@ function activate(i: number) {
   saveSoon();
 }
 
-function closeTab() {
-  const tab = tabs.current;
-  if (!tab) return;
+/** Frees the tab's view and returns what is needed to reopen it. */
+function discard(tab: Tab): Saved {
   const last = saved(tab);
   void invoke("remember_place", { ...last });
   tab.view?.close();
   if (shown === tab.view) shown = null;
   tab.view = undefined;
   tab.place = last.place;
-  tabs.close(tabs.active, last);
+  return last;
+}
+
+function closeTab() {
+  const tab = tabs.current;
+  if (!tab) return;
+  tabs.close(tabs.active, discard(tab));
+  void show();
+  saveSoon();
+}
+
+function closeAllTabs() {
+  const current = tabs.current;
+  if (!current) return;
+  const data = tabs.items.map((tab) => (tab === current ? saved(tab) : discard(tab)));
+  discard(current); // last, so its place is the one remembered for a file open twice
+  tabs.closeAll(data);
   void show();
   saveSoon();
 }
@@ -181,6 +197,11 @@ function setInvert(on: boolean) {
   document.documentElement.classList.toggle("inverted", on);
 }
 
+function chooseTheme() {
+  const items = THEME_NAMES.map((label, i) => ({ label, run: () => (setTheme(i), saveSoon()) }));
+  openChoice(items, theme, focusContent);
+}
+
 /** Applies to the title bar and, through prefers-color-scheme, to the page. */
 function setTheme(next: number) {
   theme = next;
@@ -190,12 +211,13 @@ function setTheme(next: number) {
 const commands: Command[] = [
   { title: "open", key: "Ctrl+KeyO", run: () => void openDialog() },
   { title: "close", key: "Ctrl+KeyW", file: true, run: closeTab },
-  { title: "reopen closed tab", key: "Ctrl+Shift+Tab", run: () => void reopenTab() },
+  { title: "close all", key: CLOSE_ALL, file: true, run: closeAllTabs },
+  { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
   { title: "go to page", key: "Ctrl+KeyG", file: true, run: goToPage },
   { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, run: () => shown?.rotate(-1) },
   { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, run: () => shown?.rotate(1) },
   { title: "invert", key: "KeyI", run: () => (setInvert(!invert), saveSoon()) },
-  { title: "theme", run: () => (setTheme((theme + 1) % THEMES.length), saveSoon()) },
+  { title: "theme", run: chooseTheme },
   { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
   { key: "Ctrl+Tab", file: true, run: switcher },
   { key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
@@ -210,10 +232,15 @@ const commands: Command[] = [
 
 const available = (command: Command) => !command.file || tabs.items.length > 0;
 
+const chord = new Chord();
+addEventListener("mousedown", () => chord.reset(), true);
+addEventListener("blur", () => chord.reset());
+
 function palette() {
+  chord.reset();
   const actions: Item[] = commands
     .filter((c) => c.title && available(c))
-    .map((c) => ({ label: c.title!, hint: c.key?.replace(/Key|Arrow/, ""), run: c.run }));
+    .map((c) => ({ label: c.title!, hint: c.key?.replace(/Key|Arrow/g, ""), run: c.run }));
   openPalette(actions, focusContent);
 }
 
@@ -226,7 +253,8 @@ addEventListener("mousedown", () => doubleShift.reset(), true);
 addEventListener("wheel", () => doubleShift.reset(), { capture: true, passive: true });
 
 addEventListener("keydown", (e) => {
-  const id = keyId(e);
+  const id = chord.press(keyId(e), e.key);
+  if (id === null) return e.preventDefault();
   const command = commands.find((c) => c.key === id);
   if (command) {
     e.preventDefault();

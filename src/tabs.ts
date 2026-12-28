@@ -52,6 +52,14 @@ export class Tabs<T, C> {
     this.remove(index);
   }
 
+  /** Closes every tab, `data` in tab order. Reopening brings the active one back first, then the others from the left. */
+  closeAll(data: C[]) {
+    const others = data.map((_, i) => i).filter((i) => i !== this.active).reverse();
+    for (const index of data.length ? [...others, this.active] : []) this.closed.push({ data: data[index], index });
+    this.items.length = 0;
+    this.active = 0;
+  }
+
   /** The most recently closed tab not yet reopened. */
   reopen() {
     return this.closed.pop();

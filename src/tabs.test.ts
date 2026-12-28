@@ -31,4 +31,18 @@ describe("Tabs", () => {
     expect(tabs.items).toEqual(["a", "b", "c"]);
     expect(tabs.current).toBe("c");
   });
+
+  it("reopens tabs closed all at once, the active one first, in their old order", () => {
+    const tabs = make("a", "b", "c", "d");
+    tabs.active = 2;
+    tabs.closeAll([...tabs.items]);
+    expect(tabs.items).toEqual([]);
+    const order: string[] = [];
+    for (let closed = tabs.reopen(); closed; closed = tabs.reopen()) {
+      order.push(closed.data);
+      tabs.insert(closed.data, Math.min(closed.index, tabs.items.length));
+    }
+    expect(order).toEqual(["c", "a", "b", "d"]);
+    expect(tabs.items).toEqual(["a", "b", "c", "d"]);
+  });
 });
