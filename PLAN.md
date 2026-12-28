@@ -94,7 +94,8 @@ check everything returns; close all and see only the rain.
 
 ## Slice 2b: feedback on slice 2. State: todo
 **Build:**
-- Ctrl+Tab switcher (reuse the palette box; commit on Control keyup); the palette stops listing open files.
+- Ctrl+Tab switcher in most-recently-used order (reuse the palette box; commit on Control keyup); the palette stops
+  listing open files.
 - Numbered names for tabs with equal file names, in the switcher and the title.
 - Ctrl+O with multiple selection. Ctrl+Shift+Tab (stack of closed tabs with their place). Ctrl+Q (close the window, so
   the close handler still saves). New commands in the palette: reopen closed tab, rotate left/right, theme, quit.
@@ -103,11 +104,11 @@ check everything returns; close all and see only the rain.
 - Shift+Left/Right horizontal scroll.
 - Rotation, part of `Place`: page sizes, rendering, text layer and link rectangles must all turn together.
 - `Place` gains fields: add the columns to an existing `folium.db` (the user already has one) without losing it.
-- External links: Ctrl+click, opened from Rust, scheme allow-list `http`, `https`, `mailto`.
+- External links: Ctrl+click, opened from Rust, scheme allow-list `http`, `https`.
 - Theme auto/dark/light, stored in settings, applied to page chrome and the Windows title bar (check that
   `setTheme` also changes `prefers-color-scheme` in WebView2).
 
-**Done:** tests for tab names, closed-tab stack, horizontal and rotated place round-trip, database upgrade, rotated
+**Done:** tests for tab names, recently-used order, closed-tab stack, horizontal and rotated place round-trip, database upgrade, rotated
 text quads, link scheme filter, deduplicated missing list.
 **User test:** switch with Ctrl+Tab; open several files at once, one twice; close and reopen; zoom, pan, rotate,
 restart and check the view returns; Ctrl+click an external link; cycle the theme; Ctrl+Q.

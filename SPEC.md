@@ -10,10 +10,11 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
   Opening an already open file creates another tab on it.
 - Tabs that have the same file name (including the same file opened twice) are told apart by a number: `(1)`, `(2)`,
   shown in the tab switcher and the window title.
-- **Ctrl+Tab** shows a menu of the open tabs. While Ctrl is held, Tab or Up/Down moves the selection; releasing Ctrl
-  switches to it; Esc cancels. The selection starts on the tab after the current one.
-- Ctrl+W closes the current tab. **Ctrl+Shift+Tab** reopens the last closed tab; repeating it reopens earlier ones
-  (only tabs closed since the app started).
+- **Ctrl+Tab** shows a menu of the open tabs, most recently used first, like the tab switcher of common apps. The
+  selection starts on the previously used tab. While Ctrl is held, each further Tab (or Up/Down) moves the selection;
+  releasing Ctrl switches to it; Esc cancels.
+- Ctrl+W closes the current tab. **Ctrl+Shift+Tab** reopens the last closed tab; pressing it again and again reopens
+  earlier ones (only tabs closed since the app started).
 - **Ctrl+Q** exits the app.
 - Single window: launching the app again focuses the existing window.
 - Restarting the app restores open tabs, their order, the active tab, positions (vertical and horizontal), zoom and
@@ -35,8 +36,8 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - Left/Right: previous/next page. Home/End: first/last page.
 - Alt+Left/Right: back/forward through the jump history.
 - Internal links inside a book are clickable.
-- External links open in the default browser or mail program on **Ctrl+click** only (`http`, `https`, `mailto`; other
-  kinds are never opened).
+- External links open in the default browser on **Ctrl+click** only (`http` and `https` only;
+  other kinds are never opened).
 - Ctrl+G: go to page N (PDF only). The box always shows "current page / total".
 - Zoom: **Ctrl+mouse wheel only** (in EPUB it changes text size). No keyboard zoom, no reset shortcut.
 - PDF: **Shift+Left/Right** scrolls sideways when the zoomed page is wider than the window.
