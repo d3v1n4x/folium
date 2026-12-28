@@ -18,5 +18,7 @@ Run `npm install` first.
 | Release build | `npm run tauri build -- --no-bundle` |
 
 ## Notes
-- Data lives in `%APPDATA%\folium`.
+- Data lives in `%APPDATA%\folium`. Debug builds use `FOLIUM_DATA_DIR` instead when it is set: use it for automated
+  runs so the real session is left alone.
+- Rust tests read files in `fixtures/` by name; put them back if a manual test moved or renamed them.
 - MuPDF is AGPL-3.0: fine for personal use; distributing the app would require releasing the source.

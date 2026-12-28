@@ -5,19 +5,28 @@ Priorities: optimized as far as practical (not at any cost), very smooth, lightw
 hacker / classy / dark style. Build exactly what is listed here, nothing more.
 
 ## Open files and session
-- Ctrl+O opens a file. Several files can be open at once ("tabs", but there is **no tab bar**).
+- Ctrl+O opens files; several can be picked at once, each gets a tab and the first picked becomes active.
+- Several files can be open at once ("tabs", but there is **no tab bar**).
   Opening an already open file creates another tab on it.
-- Ctrl+Tab switches between open files. Ctrl+W closes the current one.
+- Tabs that have the same file name (including the same file opened twice) are told apart by a number: `(1)`, `(2)`,
+  shown in the tab switcher and the window title.
+- **Ctrl+Tab** shows a menu of the open tabs. While Ctrl is held, Tab or Up/Down moves the selection; releasing Ctrl
+  switches to it; Esc cancels. The selection starts on the tab after the current one.
+- Ctrl+W closes the current tab. **Ctrl+Shift+Tab** reopens the last closed tab; repeating it reopens earlier ones
+  (only tabs closed since the app started).
+- **Ctrl+Q** exits the app.
 - Single window: launching the app again focuses the existing window.
-- Restarting the app restores open tabs, their order, the active tab, positions and zoom.
+- Restarting the app restores open tabs, their order, the active tab, positions (vertical and horizontal), zoom and
+  rotation.
   Reopening a file returns to its last position.
-- A file that was deleted or moved is dropped from the restored session with a one-line message.
+- A file that was deleted or moved is dropped from the restored session with a one-line message that names each such
+  file once.
 - The Windows title bar shows the file name, with `*` when it has unsaved changes.
 
 ## Command search (Shift Shift)
-- Pressing Shift twice opens a search box. Typing filters:
-  - open files (Enter switches to it);
-  - commands: open, close, save, go to page, search in file, bookmarks, highlights, invert, snow.
+- Pressing Shift twice opens a search box. Typing filters the commands (open files are not listed; use Ctrl+Tab):
+  open, close, reopen closed tab, save, go to page, search in file, bookmarks, highlights, rotate left, rotate right,
+  invert, theme, snow, quit.
 - Up/Down selects, Enter runs, Esc closes.
 
 ## Reading and navigation
@@ -25,9 +34,14 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - EPUB: **always two pages** side by side, turned left/right, never scrolled. The book's CSS must render correctly.
 - Left/Right: previous/next page. Home/End: first/last page.
 - Alt+Left/Right: back/forward through the jump history.
-- Internal links inside a book are clickable. External links are not opened.
+- Internal links inside a book are clickable.
+- External links open in the default browser or mail program on **Ctrl+click** only (`http`, `https`, `mailto`; other
+  kinds are never opened).
 - Ctrl+G: go to page N (PDF only). The box always shows "current page / total".
 - Zoom: **Ctrl+mouse wheel only** (in EPUB it changes text size). No keyboard zoom, no reset shortcut.
+- PDF: **Shift+Left/Right** scrolls sideways when the zoomed page is wider than the window.
+- PDF: **Ctrl+Shift+Left/Right** rotates all pages of the current tab by 90° counter-clockwise / clockwise. This only
+  changes the view, never the file.
 - Ctrl+C copies the selected text.
 
 ## Search
@@ -72,7 +86,8 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - With no file open: completely empty, **only Matrix digital rain**. No text, no hints.
 - No toolbar, menu, tab bar or status line: only the content. Errors appear as a short toast. UI text in English.
 - Terminal-style monospace font (JetBrains Mono).
-- Follows the Windows theme. Dark: black background, green/white text. Light: white background, black text.
+- Theme: **auto** (follows Windows, the default), **dark** or **light**; the `theme` command cycles through them and the
+  choice is remembered. Dark: black background, green/white text. Light: white background, black text.
 - Book content keeps its own colours and fonts. **I** toggles colour inversion of content, for all tabs, remembered.
 
 ## Snow effect

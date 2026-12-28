@@ -75,7 +75,7 @@ The dev profile builds `folium` with `opt-level = 3` (the pixel loop is too slow
 **User test:** open a big PDF, scroll fast (no visible stutter or long blank pages), select and copy Vietnamese text,
 switch the Windows theme.
 
-## Slice 2: tabs, palette, navigation. State: awaiting user test
+## Slice 2: tabs, palette, navigation. State: done
 **Build:** multiple tabs (same file twice allowed), Ctrl+Tab, Ctrl+W, title bar; Shift Shift palette (two Shift taps with
 no other key between them); command registry; single instance; session and last-position restore, missing-file message;
 Left/Right, Home/End, Ctrl+G, internal links, jump history with Alt+Left/Right; Ctrl+wheel zoom; I invert; Matrix rain
@@ -92,15 +92,37 @@ when no file is open.
 **User test:** open 3 files (one twice), switch via Ctrl+Tab and palette, jump around and go back, restart the app and
 check everything returns; close all and see only the rain.
 
+## Slice 2b: feedback on slice 2. State: todo
+**Build:**
+- Ctrl+Tab switcher (reuse the palette box; commit on Control keyup); the palette stops listing open files.
+- Numbered names for tabs with equal file names, in the switcher and the title.
+- Ctrl+O with multiple selection. Ctrl+Shift+Tab (stack of closed tabs with their place). Ctrl+Q (close the window, so
+  the close handler still saves). New commands in the palette: reopen closed tab, rotate left/right, theme, quit.
+- Fix: horizontal position is lost on restart and tab switch (`Place` has no horizontal part).
+- Fix: the missing-file message repeats a file that was open in several tabs.
+- Shift+Left/Right horizontal scroll.
+- Rotation, part of `Place`: page sizes, rendering, text layer and link rectangles must all turn together.
+- `Place` gains fields: add the columns to an existing `folium.db` (the user already has one) without losing it.
+- External links: Ctrl+click, opened from Rust, scheme allow-list `http`, `https`, `mailto`.
+- Theme auto/dark/light, stored in settings, applied to page chrome and the Windows title bar (check that
+  `setTheme` also changes `prefers-color-scheme` in WebView2).
+
+**Done:** tests for tab names, closed-tab stack, horizontal and rotated place round-trip, database upgrade, rotated
+text quads, link scheme filter, deduplicated missing list.
+**User test:** switch with Ctrl+Tab; open several files at once, one twice; close and reopen; zoom, pan, rotate,
+restart and check the view returns; Ctrl+click an external link; cycle the theme; Ctrl+Q.
+
 ## Slice 3: EPUB. State: todo
 **Build:** load EPUB into foliate-js, forced two pages, book CSS, CSP; reuse navigation, history, zoom (text size), invert,
-session (position as CFI), internal links, palette; message for DRM books.
+session (position as CFI), internal links, Ctrl+click external links, tab switcher, theme, palette; message for DRM
+books. Shift+arrows and rotation are PDF only.
 **Done:** tests for CFI position round-trip; a fixture with a `<script>` proves it does not run (check in the real app).
 **User test:** open a styled EPUB, resize narrow and wide (always two pages), turn pages, zoom, restart.
 
 ## Slice 4: PDF highlights, notes, saving. State: todo
 **Build:** A, N, U, D, click select, hover preview, Ctrl+click full note, note editor; Ctrl+S, dirty `*`,
 Save/Discard/Cancel on close and exit; safe write; locked / read-only / externally-changed handling.
+Highlights and text selection must stay correct on rotated pages. Ctrl+Q asks Save/Discard/Cancel like closing does.
 **Notes:** first prove the save path. Load documents so that no file handle blocks replacing the file; use incremental
 save when `can_be_saved_incrementally()`, else full save; confirm the incremental flag works with the chosen save call.
 Existing annotations from other apps behave like our own.
