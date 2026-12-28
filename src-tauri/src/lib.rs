@@ -1,10 +1,18 @@
+pub mod db;
 pub mod pdf;
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::{
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
-use pdf::{Docs, Line, Pdf, PdfThread};
+use db::{Db, Place, Session};
+use pdf::{Docs, Line, Link, Pdf, PdfThread};
 use serde::Serialize;
-use tauri::{State, WebviewWindowBuilder, http};
+use tauri::{Manager, State, WebviewWindowBuilder, http};
 
 #[derive(Serialize)]
 struct Opened {
@@ -49,6 +57,57 @@ async fn page_text(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Vec
 }
 
 #[tauri::command]
+async fn page_links(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Vec<Link>, String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        docs.get(&id).ok_or("closed")?.links(page).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct Restored {
+    session: Session,
+    missing: Vec<String>,
+}
+
+fn with_db<T>(db: &Mutex<Db>, job: impl FnOnce(&mut Db) -> rusqlite::Result<T>) -> Result<T, String> {
+    let mut db = db.lock().map_err(|e| e.to_string())?;
+    job(&mut db).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_session(db: State<Mutex<Db>>) -> Result<Restored, String> {
+    let mut session = with_db(&db, |db| db.load())?;
+    let missing = session.drop_missing(|path| Path::new(path).exists());
+    Ok(Restored { session, missing })
+}
+
+#[tauri::command]
+fn save_session(db: State<Mutex<Db>>, session: Session) -> Result<(), String> {
+    with_db(&db, |db| db.save(&session))
+}
+
+#[tauri::command]
+fn file_place(db: State<Mutex<Db>>, path: String) -> Result<Option<Place>, String> {
+    with_db(&db, |db| db.place(&path))
+}
+
+#[tauri::command]
+fn remember_place(db: State<Mutex<Db>>, path: String, place: Place) -> Result<(), String> {
+    with_db(&db, |db| db.remember(&path, place))
+}
+
+/// `%APPDATA%\folium`; debug builds can be pointed elsewhere so tests leave the real session alone.
+fn data_dir(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
+    if cfg!(debug_assertions)
+        && let Some(dir) = std::env::var_os("FOLIUM_DATA_DIR")
+    {
+        return Ok(dir.into());
+    }
+    Ok(app.path().data_dir()?.join("folium"))
+}
+
+#[tauri::command]
 fn close_pdf(pdfs: State<'_, PdfThread>, id: u32) {
     pdfs.run(move |docs| {
         docs.remove(&id);
@@ -78,6 +137,12 @@ pub fn run() {
     let pdfs = PdfThread::spawn();
     let renderer = pdfs.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(pdfs)
         .register_asynchronous_uri_scheme_protocol("page", move |_ctx, request, responder| {
@@ -92,8 +157,20 @@ pub fn run() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![open_pdf, page_text, close_pdf])
+        .invoke_handler(tauri::generate_handler![
+            open_pdf,
+            page_text,
+            page_links,
+            close_pdf,
+            load_session,
+            save_session,
+            file_place,
+            remember_place
+        ])
         .setup(|app| {
+            let dir = data_dir(app)?;
+            std::fs::create_dir_all(&dir)?;
+            app.manage(Mutex::new(Db::open(&dir.join("folium.db"))?));
             // The window is created here because only the builder can turn the browser shortcuts off.
             let config = app.config().app.windows[0].clone();
             WebviewWindowBuilder::from_config(app.handle(), &config)?

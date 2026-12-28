@@ -75,12 +75,20 @@ The dev profile builds `folium` with `opt-level = 3` (the pixel loop is too slow
 **User test:** open a big PDF, scroll fast (no visible stutter or long blank pages), select and copy Vietnamese text,
 switch the Windows theme.
 
-## Slice 2: tabs, palette, navigation. State: todo
+## Slice 2: tabs, palette, navigation. State: awaiting user test
 **Build:** multiple tabs (same file twice allowed), Ctrl+Tab, Ctrl+W, title bar; Shift Shift palette (two Shift taps with
 no other key between them); command registry; single instance; session and last-position restore, missing-file message;
 Left/Right, Home/End, Ctrl+G, internal links, jump history with Alt+Left/Right; Ctrl+wheel zoom; I invert; Matrix rain
 when no file is open.
 **Done:** tests for history, session round-trip, palette filtering, Shift Shift detection.
+**Notes:**
+- The palette lists only commands that exist; each later slice registers its own in `main.ts` (save, search, bookmarks,
+  highlights, snow).
+- A minimized WebView2 does not report `document.hidden`, so animations (rain, later snow) must follow
+  `isMinimized()` on window resize.
+- Debug builds read `FOLIUM_DATA_DIR` instead of `%APPDATA%\folium`, so automated runs leave the real session alone.
+- When driving the app from outside, take the window handle before minimizing it (afterwards `MainWindowHandle`
+  points at a hidden helper window) and close with WM_CLOSE to that handle, not `taskkill`.
 **User test:** open 3 files (one twice), switch via Ctrl+Tab and palette, jump around and go back, restart the app and
 check everything returns; close all and see only the rain.
 

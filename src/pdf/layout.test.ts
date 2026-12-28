@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, layout, visible } from "./layout";
+import { GAP, layout, scrollFor, spotAt, visible } from "./layout";
 
 describe("layout", () => {
   it("renders at 100% and shrinks pages wider than the view", () => {
@@ -7,6 +7,16 @@ describe("layout", () => {
     expect(l.boxes[0]).toEqual({ top: 0, width: 800, height: 1200 });
     expect(l.boxes[1]).toEqual({ top: 1200 + GAP, width: 1000, height: 500 });
     expect(l.height).toBe(1700 + GAP);
+  });
+
+  it("keeps the same spot across zoom", () => {
+    const pages: [number, number][] = Array(10).fill([75, 75]);
+    const small = layout(pages, 1000);
+    const big = layout(pages, 1000, 2);
+    expect(big.boxes[0].height).toBe(200);
+    const spot = spotAt(small.boxes, 3 * (100 + GAP) + 27);
+    expect(spot).toEqual({ page: 3, part: 27 / (100 + GAP) });
+    expect(scrollFor(big.boxes, spot)).toBeCloseTo(3 * (200 + GAP) + (27 / 108) * 208);
   });
 
   it("finds the pages in view", () => {

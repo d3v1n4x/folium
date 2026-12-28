@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::mpsc, thread};
 
-use mupdf::{Colorspace, Document, Matrix, TextPageFlags};
+use mupdf::{Colorspace, DestinationKind, Document, Matrix, TextPageFlags};
 use serde::Serialize;
 
 /// Upper bound for one rendered page, so a huge page or zoom cannot exhaust memory.
@@ -16,6 +16,14 @@ pub struct Pdf {
 pub struct Line {
     pub text: String,
     pub quads: Vec<[f32; 6]>,
+}
+
+/// A clickable area leading to another place in the same document, in points from each page's top left.
+#[derive(Serialize)]
+pub struct Link {
+    pub rect: [f32; 4],
+    pub page: u32,
+    pub top: f32,
 }
 
 impl Pdf {
@@ -55,6 +63,30 @@ impl Pdf {
             }
         }
         Ok(out)
+    }
+
+    /// Internal links only: external ones are never opened.
+    pub fn links(&self, page: i32) -> Result<Vec<Link>, mupdf::Error> {
+        let page = self.doc.load_page(page)?;
+        let origin = page.bounds()?;
+        let mut links = Vec::new();
+        for link in page.links()? {
+            let Some(dest) = link.dest else { continue };
+            let top = match dest.kind {
+                DestinationKind::XYZ { top, .. }
+                | DestinationKind::FitH { top }
+                | DestinationKind::FitBH { top } => top,
+                _ => None,
+            };
+            let target = self.doc.load_page(dest.loc.page_number as i32)?.bounds()?;
+            let r = link.bounds;
+            links.push(Link {
+                rect: [r.x0 - origin.x0, r.y0 - origin.y0, r.x1 - origin.x0, r.y1 - origin.y0],
+                page: dest.loc.page_number,
+                top: top.filter(|t| t.is_finite()).map_or(0.0, |t| (t - target.y0).max(0.0)),
+            });
+        }
+        Ok(links)
     }
 
     pub fn text(&self, page: i32) -> Result<Vec<Line>, mupdf::Error> {
@@ -149,6 +181,14 @@ mod tests {
             assert_eq!(line.text.chars().count(), line.quads.len());
             assert!(line.quads.iter().all(|q| q[0] >= 0.0 && q[2] <= w && q[1] >= 0.0 && q[5] <= h));
         }
+    }
+
+    #[test]
+    fn finds_internal_links_only() {
+        let pdf = Pdf::open(&fixture("sample-links.pdf")).unwrap();
+        let links = pdf.links(0).unwrap();
+        assert_eq!(links.iter().map(|l| l.page).collect::<Vec<_>>(), [1, 2]);
+        assert!(links[1].top > 100.0, "the second link points into the middle of its page");
     }
 
     #[test]
