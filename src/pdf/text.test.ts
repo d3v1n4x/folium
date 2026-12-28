@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Line, type Quad, textBetween, words } from "./text";
+import { inQuad, type Line, type Quad, quadsBetween, textBetween, words } from "./text";
 
 const line = (text: string): Line => ({
   text,
@@ -37,5 +37,28 @@ describe("textBetween", () => {
     const decomposed = new Map([[0, [line("á".normalize("NFD"))]]]);
     const text = textBetween(decomposed, { page: 0, line: 0, offset: 0 }, { page: 0, line: 0, offset: 2 });
     expect(text).toBe("á".normalize("NFC"));
+  });
+});
+
+describe("quadsBetween", () => {
+  const line = (text: string, y: number): Line => ({
+    text,
+    quads: [...text].map((_, i) => [i, y, i + 1, y, i, y + 1]),
+  });
+  const pages = new Map([[0, [line("ab cd", 0), line("ef  ", 2)]], [1, [line("gh", 0)]]]);
+
+  it("makes one quad per line, per page, without the outer spaces", () => {
+    const quads = quadsBetween(pages, { page: 0, line: 0, offset: 2 }, { page: 1, line: 0, offset: 1 });
+    expect(quads.get(0)).toEqual([[3, 0, 5, 0, 3, 1], [0, 2, 2, 2, 0, 3]]);
+    expect(quads.get(1)).toEqual([[0, 0, 1, 0, 0, 1]]);
+  });
+
+  it("is empty for spaces only", () => {
+    expect(quadsBetween(pages, { page: 0, line: 1, offset: 2 }, { page: 0, line: 1, offset: 4 }).size).toBe(0);
+  });
+
+  it("hits a point inside a quad", () => {
+    expect(inQuad(1.5, 0.5, [1, 0, 2, 0, 1, 1])).toBe(true);
+    expect(inQuad(2.5, 0.5, [1, 0, 2, 0, 1, 1])).toBe(false);
   });
 });

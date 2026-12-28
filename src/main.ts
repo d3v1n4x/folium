@@ -8,7 +8,7 @@ import type { Command } from "./commands";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
-import { boxOpen, closeBox, type Item, openChoice, openPageBox, openPalette, openSwitcher } from "./palette";
+import { ask, boxOpen, closeBox, type Item, modal, openChoice, openPageBox, openPalette, openSwitcher } from "./palette";
 import { PdfView } from "./pdf/view";
 import { DoubleShift } from "./shift";
 import { Tabs, tabNames } from "./tabs";
@@ -42,6 +42,57 @@ const openView = (path: string): Promise<Viewer> =>
 /** The view on screen, when it is a PDF. */
 const pdf = () => (shown instanceof PdfView ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
+const pdfOf = (tab: Tab) => (tab.view instanceof PdfView ? tab.view : null);
+const samePath = (a: Tab, b: Tab) => a.path.toLowerCase() === b.path.toLowerCase();
+const mark = (tab: Tab) => (tabs.items.some((t) => samePath(t, tab) && pdfOf(t)?.dirty) ? "*" : "");
+
+function updateTitle() {
+  const tab = tabs.current;
+  void getCurrentWindow().setTitle(tab ? names()[tabs.active] + mark(tab) : "folium");
+}
+PdfView.onDirty = updateTitle;
+
+/** Saves the file of a view; false when its changes are still only in memory. */
+async function saveFile(view: PdfView, name: string, force = false): Promise<boolean> {
+  try {
+    await view.save(force);
+    return true;
+  } catch (error) {
+    if (String(error) !== "changed") {
+      toast(String(error));
+      return false;
+    }
+    const answer = await ask(`${name} was changed by another program`, ["Overwrite", "Cancel"], focusContent);
+    return answer === 0 && saveFile(view, name, true);
+  }
+}
+
+function saveCurrent() {
+  const tab = tabs.current;
+  const view = tab && pdfOf(tab);
+  if (view) void saveFile(view, fileName(tab.path));
+}
+
+/** Asks what to do with unsaved changes; false to leave everything open. */
+async function settle(tab: Tab): Promise<boolean> {
+  const view = pdfOf(tab);
+  if (!view?.dirty) return true;
+  const name = fileName(tab.path);
+  const answer = await ask(`Save changes to ${name}?`, ["Save", "Discard", "Cancel"], focusContent);
+  if (answer === 0) return saveFile(view, name);
+  return answer === 1;
+}
+
+/** Settles each unsaved file once. */
+async function settleAll() {
+  const seen: Tab[] = [];
+  for (const tab of tabs.items.filter((t) => pdfOf(t)?.dirty)) {
+    if (seen.some((t) => samePath(t, tab))) continue;
+    seen.push(tab);
+    if (!(await settle(tab))) return false;
+  }
+  return true;
+}
 
 function save() {
   clearTimeout(saveTimer);
@@ -72,7 +123,7 @@ async function show() {
     shown.unmount();
     shown = null;
   }
-  void getCurrentWindow().setTitle(tab ? names()[tabs.active] : "folium");
+  updateTitle();
   updateRain();
   if (!tab) return;
   try {
@@ -119,15 +170,32 @@ function discard(tab: Tab): Saved {
   return last;
 }
 
-function closeTab() {
+async function closeTab() {
   const tab = tabs.current;
   if (!tab) return;
+  const twin = tabs.items.find((t) => t !== tab && samePath(t, tab));
+  if (!twin) {
+    if (!(await settle(tab)) || tabs.current !== tab) return;
+  } else if (!twin.view && pdfOf(tab)?.dirty) {
+    // The other tab on this file has not loaded it yet: hand it this view, which keeps the changes.
+    twin.view = tab.view;
+    twin.loading = tab.loading;
+    twin.place = placeOf(twin);
+    const last = saved(tab);
+    tab.view!.unmount();
+    if (shown === tab.view) shown = null;
+    tab.view = undefined;
+    tabs.close(tabs.active, last);
+    void show();
+    return saveSoon();
+  }
   tabs.close(tabs.active, discard(tab));
   void show();
   saveSoon();
 }
 
-function closeAllTabs() {
+async function closeAllTabs() {
+  if (!(await settleAll())) return;
   const current = tabs.current;
   if (!current) return;
   const data = tabs.items.map((tab) => (tab === current ? saved(tab) : discard(tab)));
@@ -192,7 +260,7 @@ function goToPage() {
 function switcher() {
   const titles = names();
   const items: Item[] = tabs.byRecency().map((tab) => ({
-    label: titles[tabs.items.indexOf(tab)],
+    label: titles[tabs.items.indexOf(tab)] + mark(tab),
     hint: tab.path.slice(0, -fileName(tab.path).length - 1),
     run: () => activate(tabs.items.indexOf(tab)),
   }));
@@ -217,8 +285,13 @@ function setTheme(next: number) {
 
 const commands: Command[] = [
   { title: "open", key: "Ctrl+KeyO", run: () => void openDialog() },
-  { title: "close", key: "Ctrl+KeyW", file: true, run: closeTab },
-  { title: "close all", key: CLOSE_ALL, file: true, run: closeAllTabs },
+  { title: "close", key: "Ctrl+KeyW", file: true, run: () => void closeTab() },
+  { title: "close all", key: CLOSE_ALL, file: true, run: () => void closeAllTabs() },
+  { title: "save", key: "Ctrl+KeyS", file: true, run: saveCurrent },
+  { key: "KeyA", file: true, pdf: true, run: () => pdf()?.highlight(false) },
+  { key: "KeyN", file: true, pdf: true, run: () => pdf()?.highlight(true) },
+  { key: "KeyU", file: true, pdf: true, run: () => pdf()?.editNote() },
+  { key: "KeyD", file: true, pdf: true, run: () => pdf()?.deleteSelected() },
   { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
   { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true, run: goToPage },
   { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.rotate(-1) },
@@ -255,17 +328,18 @@ function palette() {
 const doubleShift = new DoubleShift();
 addEventListener("keydown", (e) => doubleShift.press(e.key, e.repeat), true);
 addEventListener("keyup", (e) => {
-  if (doubleShift.release(e.key, e.timeStamp)) boxOpen() ? closeBox() : palette();
+  if (doubleShift.release(e.key, e.timeStamp) && !modal()) boxOpen() ? closeBox() : palette();
 }, true);
 addEventListener("mousedown", () => doubleShift.reset(), true);
 addEventListener("wheel", () => doubleShift.reset(), { capture: true, passive: true });
 
 addEventListener("keydown", (e) => {
+  if (modal()) return;
   const id = chord.press(keyId(e), e.key);
   if (id === null) return e.preventDefault();
   const command = commands.find((c) => c.key === id);
   if (command) {
-    e.preventDefault();
+    e.preventDefault(); // also keeps an N from being typed into the note editor it opens
     closeBox();
     if (available(command)) command.run();
   } else if (id === "Ctrl+KeyA") e.preventDefault();
@@ -328,8 +402,13 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   updateRain();
 });
 
-void getCurrentWindow().onCloseRequested(async () => {
-  await save();
+let closing = false;
+void getCurrentWindow().onCloseRequested(async (event) => {
+  if (closing) return event.preventDefault();
+  closing = true;
+  if (await settleAll()) await save();
+  else event.preventDefault();
+  closing = false;
 });
 void restore();
 

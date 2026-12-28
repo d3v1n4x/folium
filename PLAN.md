@@ -147,13 +147,20 @@ books. Shift+arrows and rotation are PDF only.
 - Sample book with a script, links and `px` sizes: `fixtures/sample.epub`.
 **User test:** open a styled EPUB, resize narrow and wide (always two pages), turn pages, zoom, restart.
 
-## Slice 4: PDF highlights, notes, saving. State: todo
+## Slice 4: PDF highlights, notes, saving. State: done
 **Build:** A, N, U, D, click select, hover preview, Ctrl+click full note, note editor; Ctrl+S, dirty `*`,
 Save/Discard/Cancel on close and exit; safe write; locked / read-only / externally-changed handling.
 Highlights and text selection must stay correct on rotated pages. Ctrl+Q asks Save/Discard/Cancel like closing does.
 **Notes:** first prove the save path. Load documents so that no file handle blocks replacing the file; use incremental
 save when `can_be_saved_incrementally()`, else full save; confirm the incremental flag works with the chosen save call.
 Existing annotations from other apps behave like our own.
+- A PDF is read into memory and MuPDF opens those bytes (no file handle, so it can be replaced; RAM grows by the
+  file size).
+- Tabs on one path share one document in Rust (`refs`); unsaved changes live there.
+- Save writes `<file>.folium-tmp`, reloads the document from it, then renames it over the file. A refused rename keeps
+  the changes in memory.
+- A highlight over several pages is one annotation per page; the note goes on the first.
+
 **Done:** save-reopen tests for create, edit, delete; original bytes untouched until Ctrl+S.
 **User test:** highlight and annotate, save, open the file in Edge or Acrobat and see them; discard path; save while the
 file is locked.

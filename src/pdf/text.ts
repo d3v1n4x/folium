@@ -23,6 +23,38 @@ export function words(line: Line): Word[] {
 
 export interface Position { page: number; line: number; offset: number }
 
+/** One quad per line for what lies between two positions, by page; spaces at either end are left out. */
+export function quadsBetween(pages: Map<number, Line[]>, from: Position, to: Position): Map<number, Quad[]> {
+  const out = new Map<number, Quad[]>();
+  for (let page = from.page; page <= to.page; page++) {
+    const lines = pages.get(page) ?? [];
+    const first = page === from.page ? from.line : 0;
+    const last = page === to.page ? to.line : lines.length - 1;
+    for (let n = first; n <= last; n++) {
+      const { text, quads } = lines[n];
+      const start = page === from.page && n === from.line ? from.offset : 0;
+      const end = page === to.page && n === to.line ? to.offset : text.length;
+      const chars = [...text]; // one per quad
+      let i = [...text.slice(0, start)].length;
+      let j = [...text.slice(0, end)].length - 1;
+      while (i <= j && !chars[i].trim()) i++;
+      while (j >= i && !chars[j].trim()) j--;
+      if (i > j) continue;
+      const [a, b] = [quads[i], quads[j]];
+      if (!out.has(page)) out.set(page, []);
+      out.get(page)!.push([a[0], a[1], b[2], b[3], a[4], a[5]]);
+    }
+  }
+  return out;
+}
+
+/** Whether a point lies in the bounding box of a quad. */
+export function inQuad(x: number, y: number, [ulx, uly, urx, ury, llx, lly]: Quad): boolean {
+  const xs = [ulx, urx, llx, urx + llx - ulx];
+  const ys = [uly, ury, lly, ury + lly - uly];
+  return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
+}
+
 /** Text between two positions, one row per line, NFC. */
 export function textBetween(pages: Map<number, Line[]>, from: Position, to: Position): string {
   const out: string[] = [];

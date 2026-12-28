@@ -1,18 +1,31 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { showAddress } from "../address";
 import { History } from "../history";
+import { openEditor, openNote } from "../palette";
 import type { Place, Viewer } from "../viewer";
 import { GAP, type Layout, layout, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
-import { type Line, type Position, textBetween, words } from "./text";
+import { inQuad, type Line, type Position, type Quad, quadsBetween, textBetween, words } from "./text";
 
 interface Opened { id: number; pages: [number, number][] }
 interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
+interface Mark { id: number; quads: Quad[]; note: string }
+/** What the tabs on one document share: its highlights and whether they are saved. */
+interface Shared {
+  refs: number;
+  dirty: boolean;
+  marks: Map<number, Mark[]>;
+  /** Counts the changes to each page, so that its bitmap is drawn again. */
+  versions: Map<number, number>;
+}
+const docs = new Map<number, Shared>();
 /** `turn` holds the upright bitmap and text, and is rotated as a whole inside `el`. */
 interface PageView {
   el: HTMLDivElement;
   turn: HTMLDivElement;
   canvas: HTMLCanvasElement;
   layer: HTMLDivElement | null;
+  /** The outline of the selected highlight. */
+  outline: HTMLDivElement;
   rendered: string;
 }
 
@@ -24,6 +37,11 @@ const measure = document.createElement("canvas").getContext("2d")!;
 
 /** Continuous vertical scroll over one PDF; only the pages near the viewport exist in the DOM. */
 export class PdfView implements Viewer {
+  /** Called after a document got or lost unsaved changes. */
+  static onDirty = () => {};
+  private readonly shared: Shared;
+  private selected?: { page: number; id: number };
+  private readonly tip = document.createElement("div");
   readonly el = document.createElement("div");
   private readonly content = document.createElement("div");
   private readonly views = new Map<number, PageView>();
@@ -44,6 +62,10 @@ export class PdfView implements Viewer {
   private readonly resize = new ResizeObserver(() => this.relayout());
 
   private constructor(private readonly doc: Opened, private readonly onError: (message: string) => void) {
+    this.shared = docs.get(doc.id) ?? { refs: 0, dirty: false, marks: new Map(), versions: new Map() };
+    this.shared.refs++;
+    docs.set(doc.id, this.shared);
+    this.tip.className = "tip";
     this.el.className = "scroll";
     this.el.tabIndex = -1;
     this.content.className = "pages";
@@ -51,6 +73,7 @@ export class PdfView implements Viewer {
     this.el.addEventListener("scroll", () => {
       if (this.layout) this.track();
       showAddress(); // the link may have moved away from the pointer
+      this.tip.remove();
       this.schedule();
       this.onMove();
     });
@@ -58,12 +81,22 @@ export class PdfView implements Viewer {
       const link = e.buttons === 0 ? this.linkAt(e) : undefined;
       this.el.classList.toggle("on-link", link !== undefined);
       showAddress(link?.url);
+      this.preview(e.buttons === 0 ? this.markAt(e)?.mark.note : undefined, e);
     });
-    this.el.addEventListener("mouseleave", () => showAddress());
+    this.el.addEventListener("mouseleave", () => {
+      showAddress();
+      this.tip.remove();
+    });
     this.el.addEventListener("click", (e) => {
-      const link = getSelection()!.isCollapsed ? this.linkAt(e) : undefined;
-      if (!link) return;
-      if (link.url === null) this.follow(link);
+      if (!getSelection()!.isCollapsed) return;
+      const link = this.linkAt(e);
+      const hit = this.markAt(e);
+      this.select(hit && { page: hit.page, id: hit.mark.id });
+      if (e.ctrlKey && hit?.mark.note && !link?.url) {
+        this.tip.remove();
+        openNote(hit.mark.note, () => this.el.focus());
+      } else if (!link) return;
+      else if (link.url === null) this.follow(link);
       else if (e.ctrlKey) void invoke("open_link", { url: link.url }).catch((error) => this.onError(String(error)));
     });
   }
@@ -90,6 +123,7 @@ export class PdfView implements Viewer {
     this.resize.disconnect();
     this.el.remove();
     showAddress();
+    this.tip.remove();
     this.content.replaceChildren();
     this.views.clear();
     this.layout = undefined;
@@ -99,7 +133,113 @@ export class PdfView implements Viewer {
   close() {
     this.closed = true;
     this.unmount();
+    if (--this.shared.refs === 0) docs.delete(this.doc.id);
     void invoke("close_pdf", { id: this.doc.id });
+  }
+
+  get dirty() {
+    return this.shared.dirty;
+  }
+
+  /** Writes the unsaved changes; rejects with "changed" when another program wrote the file and `force` is off. */
+  async save(force: boolean) {
+    if (!this.shared.dirty) return;
+    try {
+      await invoke("save_pdf", { id: this.doc.id, force });
+      this.shared.dirty = false;
+      PdfView.onDirty();
+    } finally {
+      // Saving reloads the document, even when the file could not be replaced.
+      for (const n of this.shared.marks.keys()) await this.loadMarks(n);
+    }
+  }
+
+  /** Highlights the selected text, after asking for its note when wanted. */
+  highlight(withNote: boolean) {
+    const range = this.selection();
+    if (!range) return;
+    const pages = quadsBetween(this.texts, range.from, range.to);
+    if (!pages.size) return;
+    const add = async (note: string) => {
+      getSelection()!.removeAllRanges();
+      for (const [page, quads] of pages) {
+        await this.change(page, "add_highlight", { quads, note });
+        note = ""; // a selection over several pages keeps its note on the first
+      }
+    };
+    if (withNote) openEditor("", (note) => void add(note), () => this.el.focus());
+    else void add("");
+  }
+
+  editNote() {
+    const at = this.selected;
+    const mark = at && this.shared.marks.get(at.page)?.find((m) => m.id === at.id);
+    if (!mark) return;
+    openEditor(mark.note, (note) => {
+      if (note !== mark.note) void this.change(at.page, "set_note", { mark: at.id, note });
+    }, () => this.el.focus());
+  }
+
+  deleteSelected() {
+    const at = this.selected;
+    if (!at) return;
+    this.select(undefined);
+    this.tip.remove();
+    void this.change(at.page, "delete_highlight", { mark: at.id });
+  }
+
+  private async change(page: number, command: string, args: Record<string, unknown>) {
+    try {
+      await invoke(command, { id: this.doc.id, page, ...args });
+    } catch (error) {
+      return this.onError(String(error));
+    }
+    this.shared.dirty = true;
+    this.shared.versions.set(page, (this.shared.versions.get(page) ?? 0) + 1);
+    await this.loadMarks(page);
+    PdfView.onDirty();
+    this.schedule();
+  }
+
+  private async loadMarks(n: number) {
+    try {
+      this.shared.marks.set(n, await invoke<Mark[]>("page_marks", { id: this.doc.id, page: n }));
+    } catch (error) {
+      if (!this.closed) this.onError(`Page ${n + 1}: ${error}`);
+      return;
+    }
+    this.outline(n);
+  }
+
+  private select(at: { page: number; id: number } | undefined) {
+    const before = this.selected;
+    this.selected = at;
+    if (before) this.outline(before.page);
+    if (at) this.outline(at.page);
+  }
+
+  private outline(n: number) {
+    const view = this.views.get(n);
+    if (!view || !this.layout) return;
+    const scale = this.layout.scales[n];
+    const mark = this.selected?.page === n ? this.shared.marks.get(n)?.find((m) => m.id === this.selected!.id) : undefined;
+    view.outline.replaceChildren(...(mark?.quads ?? []).map(([ulx, uly, urx, ury, llx, lly]) => {
+      const box = document.createElement("div");
+      const width = Math.hypot(urx - ulx, ury - uly) * scale;
+      const height = Math.hypot(llx - ulx, lly - uly) * scale;
+      box.style.cssText = `left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
+      return box;
+    }));
+  }
+
+  /** The start of a note next to the pointer. */
+  private preview(note: string | undefined, e: MouseEvent) {
+    if (!note) return this.tip.remove();
+    this.tip.textContent = note;
+    document.body.append(this.tip);
+    const { width, height } = this.tip.getBoundingClientRect();
+    this.tip.style.left = `${Math.max(0, Math.min(e.clientX + 12, innerWidth - width))}px`;
+    this.tip.style.top = `${e.clientY + 16 + height > innerHeight ? e.clientY - 12 - height : e.clientY + 16}px`;
   }
 
   place(): Place {
@@ -195,7 +335,8 @@ export class PdfView implements Viewer {
     this.onMove();
   }
 
-  private linkAt(e: MouseEvent): Link | undefined {
+  /** The page under the pointer and the point there, in points on the upright page. */
+  private pointAt(e: MouseEvent) {
     const el = (e.target as Element).closest<HTMLDivElement>(".page");
     if (!el || !this.layout) return;
     const n = Number(el.dataset.page);
@@ -204,7 +345,22 @@ export class PdfView implements Viewer {
     const scale = this.layout.scales[n];
     const [x, y] = unrotate(e.clientX - frame.left, e.clientY - frame.top, box.width, box.height, this.rotation)
       .map((v) => v / scale);
+    return { n, x, y };
+  }
+
+  private linkAt(e: MouseEvent): Link | undefined {
+    const at = this.pointAt(e);
+    if (!at) return;
+    const { n, x, y } = at;
     return this.links.get(n)?.find(({ rect: [x0, y0, x1, y1] }) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  }
+
+  private markAt(e: MouseEvent) {
+    const at = this.pointAt(e);
+    if (!at) return;
+    // The last one is painted on top.
+    const mark = this.shared.marks.get(at.n)?.filter((m) => m.quads.some((q) => inQuad(at.x, at.y, q))).pop();
+    return mark && { page: at.n, mark };
   }
 
   private follow(link: Link) {
@@ -239,6 +395,7 @@ export class PdfView implements Viewer {
       this.position(n, view);
       view.layer?.remove();
       view.layer = null;
+      this.outline(n);
     }
   }
 
@@ -281,9 +438,11 @@ export class PdfView implements Viewer {
     turn.className = "turn";
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 0;
-    turn.append(canvas);
+    const outline = document.createElement("div");
+    outline.className = "outline";
+    turn.append(canvas, outline);
     el.append(turn);
-    const view: PageView = { el, turn, canvas, layer: null, rendered: "" };
+    const view: PageView = { el, turn, canvas, layer: null, outline, rendered: "" };
     // Keep DOM order equal to page order, so a selection across pages reads correctly.
     let next: number | undefined;
     for (const other of this.views.keys()) if (other > n && (next === undefined || other < next)) next = other;
@@ -292,6 +451,8 @@ export class PdfView implements Viewer {
     this.position(n, view);
     void this.loadText(n);
     void this.loadLinks(n);
+    if (this.shared.marks.has(n)) this.outline(n);
+    else void this.loadMarks(n);
   }
 
   private position(n: number, view: PageView) {
@@ -310,10 +471,12 @@ export class PdfView implements Viewer {
   private async render() {
     if (this.busy || this.closed || !this.layout) return;
     const scaleOf = (n: number) => (this.layout!.scales[n] * devicePixelRatio).toFixed(4);
-    const n = this.wanted().find((n) => this.views.has(n) && this.views.get(n)!.rendered !== scaleOf(n));
+    const keyOf = (n: number) => `${scaleOf(n)}/${this.shared.versions.get(n) ?? 0}`;
+    const n = this.wanted().find((n) => this.views.has(n) && this.views.get(n)!.rendered !== keyOf(n));
     if (n === undefined) return;
     this.busy = true;
     const scale = scaleOf(n);
+    const key = keyOf(n);
     try {
       const response = await fetch(`${convertFileSrc("render", "page")}?d=${this.doc.id}&p=${n}&s=${scale}`);
       if (!response.ok) throw new Error(await response.text());
@@ -324,11 +487,11 @@ export class PdfView implements Viewer {
         view.canvas.width = width;
         view.canvas.height = height;
         view.canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(data, 8), width, height), 0, 0);
-        view.rendered = scale;
+        view.rendered = key;
       }
     } catch (error) {
       const view = this.views.get(n);
-      if (view) view.rendered = scale; // do not retry forever
+      if (view) view.rendered = key; // do not retry forever
       if (!this.closed) this.onError(`Page ${n + 1}: ${error}`);
     }
     this.busy = false;
@@ -387,6 +550,12 @@ export class PdfView implements Viewer {
 
   /** The selected text taken from the page model, so line breaks and spaces are right. */
   selectedText(): string | null {
+    const range = this.selection();
+    return range && textBetween(this.texts, range.from, range.to);
+  }
+
+  /** The selected text as positions in the page model. */
+  private selection(): { from: Position; to: Position } | null {
     const selection = getSelection();
     if (!selection || selection.isCollapsed) return null;
     const range = selection.getRangeAt(0);
@@ -398,10 +567,9 @@ export class PdfView implements Viewer {
       offset: Number(span.dataset.start) + (node.parentNode === span ? offset : fallback),
     });
     const last = spans[spans.length - 1];
-    return textBetween(
-      this.texts,
-      position(spans[0], range.startContainer, range.startOffset, 0),
-      position(last, range.endContainer, range.endOffset, last.textContent!.length),
-    );
+    return {
+      from: position(spans[0], range.startContainer, range.startOffset, 0),
+      to: position(last, range.endContainer, range.endOffset, last.textContent!.length),
+    };
   }
 }

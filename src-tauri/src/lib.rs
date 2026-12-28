@@ -10,7 +10,7 @@ use std::{
 };
 
 use db::{Db, Place, Session};
-use pdf::{Docs, Line, Link, Pdf, PdfThread};
+use pdf::{Docs, Line, Link, Mark, Pdf, PdfThread};
 use serde::Serialize;
 use tauri::{Manager, State, WebviewWindowBuilder, http};
 
@@ -39,6 +39,12 @@ async fn on_pdf_thread<T: Send + 'static>(
 async fn open_pdf(pdfs: State<'_, PdfThread>, path: String) -> Result<Opened, String> {
     static NEXT_ID: AtomicU32 = AtomicU32::new(1);
     on_pdf_thread(&pdfs, move |docs| {
+        // Tabs on the same file share one document, and with it the unsaved changes.
+        if let Some((&id, pdf)) = docs.iter_mut().find(|(_, pdf)| pdf.is_at(&path)) {
+            let pages = pdf.page_sizes().map_err(|e| e.to_string())?;
+            pdf.refs += 1;
+            return Ok(Opened { id, pages });
+        }
         let pdf = Pdf::open(&path)?;
         let pages = pdf.page_sizes().map_err(|e| e.to_string())?;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -46,6 +52,43 @@ async fn open_pdf(pdfs: State<'_, PdfThread>, path: String) -> Result<Opened, St
         Ok(Opened { id, pages })
     })
     .await
+}
+
+#[tauri::command]
+async fn page_marks(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Vec<Mark>, String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        docs.get(&id).ok_or("closed")?.marks(page).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn add_highlight(
+    pdfs: State<'_, PdfThread>,
+    id: u32,
+    page: i32,
+    quads: Vec<[f32; 6]>,
+    note: String,
+) -> Result<(), String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        docs.get_mut(&id).ok_or("closed")?.highlight(page, &quads, &note).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_note(pdfs: State<'_, PdfThread>, id: u32, page: i32, mark: i32, note: String) -> Result<(), String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.set_note(page, mark, &note)).await
+}
+
+#[tauri::command]
+async fn delete_highlight(pdfs: State<'_, PdfThread>, id: u32, page: i32, mark: i32) -> Result<(), String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.delete(page, mark)).await
+}
+
+#[tauri::command]
+async fn save_pdf(pdfs: State<'_, PdfThread>, id: u32, force: bool) -> Result<(), String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.save(force)).await
 }
 
 #[tauri::command]
@@ -128,7 +171,12 @@ fn open_link(url: String) -> Result<(), String> {
 #[tauri::command]
 fn close_pdf(pdfs: State<'_, PdfThread>, id: u32) {
     pdfs.run(move |docs| {
-        docs.remove(&id);
+        if let Some(pdf) = docs.get_mut(&id) {
+            pdf.refs -= 1;
+            if pdf.refs == 0 {
+                docs.remove(&id);
+            }
+        }
     });
 }
 
@@ -179,6 +227,11 @@ pub fn run() {
             open_pdf,
             page_text,
             page_links,
+            page_marks,
+            add_highlight,
+            set_note,
+            delete_highlight,
+            save_pdf,
             close_pdf,
             load_session,
             save_session,

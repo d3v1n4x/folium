@@ -8,20 +8,28 @@ export function matches(query: string, text: string): boolean {
 }
 
 let close: (() => void) | null = null;
+let held = false;
 
 export const boxOpen = () => close !== null;
+/** A box that waits for an answer: no shortcut may replace it. */
+export const modal = () => held;
 export const closeBox = () => close?.();
 
-/** An empty box over the content; a click outside closes it. */
-function frame(onClose: () => void) {
+/** An empty box over the content; a click outside closes it, unless it keeps itself. */
+function frame(onClose: () => void, keep = false) {
   closeBox();
   const el = document.createElement("div");
   el.className = "box";
   const outside = (e: MouseEvent) => {
-    if (!el.contains(e.target as Node)) closeBox();
+    if (el.contains(e.target as Node)) return;
+    if (!keep) return closeBox();
+    e.preventDefault(); // the focus stays in the box
+    e.stopPropagation();
   };
+  held = keep;
   close = () => {
     close = null;
+    held = false;
     removeEventListener("mousedown", outside, true);
     el.remove();
     onClose();
@@ -128,8 +136,13 @@ export function openPalette(items: Item[], onClose: () => void) {
 }
 
 /** A short list to pick from, starting on the current value. */
-export function openChoice(items: Item[], current: number, onClose: () => void) {
-  const el = frame(onClose);
+export function openChoice(items: Item[], current: number, onClose: () => void, question?: string) {
+  const el = frame(onClose, question !== undefined);
+  if (question !== undefined) {
+    const title = document.createElement("p");
+    title.textContent = question;
+    el.append(title);
+  }
   const rows = list(el);
   rows.show(items, current);
   el.tabIndex = -1;
@@ -140,6 +153,51 @@ export function openChoice(items: Item[], current: number, onClose: () => void) 
     else if (e.code === "ArrowUp") rows.move(-1);
     else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
     else if (e.code === "Escape") closeBox();
+  });
+  el.focus();
+}
+
+/** Asks one of the choices; null when cancelled with Esc. */
+export function ask(question: string, choices: string[], onClose: () => void): Promise<number | null> {
+  return new Promise((resolve) => {
+    let chosen: number | null = null;
+    const items = choices.map((label, i) => ({ label, run: () => (chosen = i) }));
+    // The box closes before the chosen item runs.
+    openChoice(items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), question);
+  });
+}
+
+/** Ctrl+Enter confirms, Enter is a new line, Esc cancels. */
+export function openEditor(text: string, onDone: (text: string) => void, onClose: () => void) {
+  const el = frame(onClose, true);
+  const area = document.createElement("textarea");
+  area.spellcheck = false;
+  area.rows = 8;
+  area.value = text;
+  el.append(area);
+  area.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.code === "Escape") closeBox();
+    else if (e.ctrlKey && (e.code === "Enter" || e.code === "NumpadEnter")) {
+      e.preventDefault();
+      const value = area.value.trim();
+      closeBox();
+      onDone(value);
+    }
+  });
+  area.focus();
+}
+
+/** A whole note; Esc or a click outside closes it. */
+export function openNote(text: string, onClose: () => void) {
+  const el = frame(onClose);
+  el.classList.add("note");
+  el.textContent = text;
+  el.tabIndex = -1;
+  el.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.code === "Escape") closeBox();
   });
   el.focus();
 }
