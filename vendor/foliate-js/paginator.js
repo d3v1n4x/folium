@@ -469,7 +469,7 @@ export class Paginator extends HTMLElement {
             --_max-inline-size: 720px;
             --_max-block-size: 1440px;
             --_max-column-count: 2;
-            --_max-column-count-portrait: 1;
+            --_max-column-count-portrait: 2; /* folium: always two pages */
             --_max-column-count-spread: var(--_max-column-count);
             --_half-gap: calc(var(--_gap) / 2);
             --_max-width: calc(var(--_max-inline-size) * var(--_max-column-count-spread));
@@ -728,7 +728,8 @@ export class Paginator extends HTMLElement {
             return { flow, margin, gap, columnWidth }
         }
 
-        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
+        // folium: always two pages, however narrow the window
+        const divisor = vertical ? Math.min(maxColumnCount, Math.ceil(size / maxInlineSize)) : 2
         const columnWidth = (size / divisor) - gap
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 

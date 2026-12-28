@@ -94,7 +94,17 @@ fn file_place(db: State<Mutex<Db>>, path: String) -> Result<Option<Place>, Strin
 
 #[tauri::command]
 fn remember_place(db: State<Mutex<Db>>, path: String, place: Place) -> Result<(), String> {
-    with_db(&db, |db| db.remember(&path, place))
+    with_db(&db, |db| db.remember(&path, &place))
+}
+
+/// The bytes of a book the frontend reads itself (EPUB).
+#[tauri::command]
+async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| e.to_string())
 }
 
 /// `%APPDATA%\folium`; debug builds can be pointed elsewhere so tests leave the real session alone.
@@ -174,7 +184,8 @@ pub fn run() {
             save_session,
             file_place,
             remember_place,
-            open_link
+            open_link,
+            read_file
         ])
         .setup(|app| {
             let dir = data_dir(app)?;

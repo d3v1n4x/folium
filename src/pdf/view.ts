@@ -1,10 +1,9 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { showAddress } from "../address";
 import { History } from "../history";
+import type { Place, Viewer } from "../viewer";
 import { GAP, type Layout, layout, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
 import { type Line, type Position, textBetween, words } from "./text";
-
-/** Where the file is being read. `x` is the horizontal scroll as a fraction of the content width. */
-export interface Place extends Spot { x: number; zoom: number; rotation: Rotation }
 
 interface Opened { id: number; pages: [number, number][] }
 interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
@@ -24,10 +23,9 @@ const MAX_ZOOM = 8;
 const measure = document.createElement("canvas").getContext("2d")!;
 
 /** Continuous vertical scroll over one PDF; only the pages near the viewport exist in the DOM. */
-export class PdfView {
+export class PdfView implements Viewer {
   readonly el = document.createElement("div");
   private readonly content = document.createElement("div");
-  private readonly address = document.createElement("div");
   private readonly views = new Map<number, PageView>();
   private readonly texts = new Map<number, Line[]>();
   private readonly links = new Map<number, Link[]>();
@@ -50,19 +48,18 @@ export class PdfView {
     this.el.tabIndex = -1;
     this.content.className = "pages";
     this.el.append(this.content);
-    this.address.className = "address";
     this.el.addEventListener("scroll", () => {
       if (this.layout) this.track();
-      this.address.remove(); // the link may have moved away from the pointer
+      showAddress(); // the link may have moved away from the pointer
       this.schedule();
       this.onMove();
     });
     this.el.addEventListener("mousemove", (e) => {
       const link = e.buttons === 0 ? this.linkAt(e) : undefined;
       this.el.classList.toggle("on-link", link !== undefined);
-      this.showAddress(link?.url);
+      showAddress(link?.url);
     });
-    this.el.addEventListener("mouseleave", () => this.address.remove());
+    this.el.addEventListener("mouseleave", () => showAddress());
     this.el.addEventListener("click", (e) => {
       const link = getSelection()!.isCollapsed ? this.linkAt(e) : undefined;
       if (!link) return;
@@ -92,7 +89,7 @@ export class PdfView {
     this.frame = 0;
     this.resize.disconnect();
     this.el.remove();
-    this.address.remove();
+    showAddress();
     this.content.replaceChildren();
     this.views.clear();
     this.layout = undefined;
@@ -158,6 +155,14 @@ export class PdfView {
     this.goto({ page, part });
   }
 
+  first() {
+    this.jump(0);
+  }
+
+  last() {
+    this.jump(this.pageCount - 1);
+  }
+
   back() {
     const to = this.history.back(this.spot);
     if (to) this.goto(to);
@@ -200,12 +205,6 @@ export class PdfView {
     const [x, y] = unrotate(e.clientX - frame.left, e.clientY - frame.top, box.width, box.height, this.rotation)
       .map((v) => v / scale);
     return this.links.get(n)?.find(({ rect: [x0, y0, x1, y1] }) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
-  }
-
-  private showAddress(url: string | null | undefined) {
-    if (!url) return this.address.remove();
-    this.address.textContent = url;
-    if (!this.address.isConnected) document.body.append(this.address);
   }
 
   private follow(link: Link) {

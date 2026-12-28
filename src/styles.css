@@ -20,6 +20,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .inverted .page canvas { filter: invert(1); }
 .on-link, .on-link .text { cursor: pointer; }
 
+/* Books keep their own colours, on white like a PDF page, whatever the app's theme. */
+.epub { height: 100%; outline: none; background: #fff; color-scheme: light; }
+.inverted .epub { filter: invert(1); }
+
 .text { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; cursor: text; opacity: 0.3; }
 .text span { position: absolute; z-index: 1; white-space: pre; transform-origin: 0 0; color: transparent; font-family: sans-serif; }
 .text .end { position: absolute; inset: 100% 0 0; }

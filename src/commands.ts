@@ -4,5 +4,7 @@ export interface Command {
   title?: string;
   /** Needs an open file. */
   file?: boolean;
+  /** Means nothing for an EPUB. */
+  pdf?: boolean;
   run: () => void;
 }

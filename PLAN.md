@@ -131,15 +131,20 @@ restart and check the view returns; Ctrl+click an external link; cycle the theme
 **User test:** close all with Ctrl+K W, reopen with Ctrl+Shift+T from the rain; hover an external link; pick each
 theme from the list.
 
-## Slice 3: EPUB. State: todo
+## Slice 3: EPUB. State: done
 **Build:** load EPUB into foliate-js, forced two pages, book CSS, CSP; reuse navigation, history, zoom (text size), invert,
 session (position as CFI), internal links, external links (Ctrl+click, URL on hover), tab switcher, theme, palette; message for DRM
 books. Shift+arrows and rotation are PDF only.
 **Done:** tests for CFI position round-trip; a fixture with a `<script>` proves it does not run (check in the real app).
 **Notes:**
-- Open: `vendor/foliate-js` includes `vendor/pdfjs` (13 MB), not needed since MuPDF renders PDFs, but `view.js`
-  imports `./pdf.js` dynamically. Decide whether to drop it (the build must still pass) and record the choice in
-  `vendor/README.md`.
+- `view.js` is not used: `src/epub/view.ts` drives `epub.js` and the paginator itself, so `pdfjs` was removed
+  (`vendor/README.md`).
+- The CSP is a `<meta>` in `index.html` (Tauri adds none to the dev server); book frames inherit it.
+- Events inside a book page do not reach the window, so the view repeats them on its own element. Anything that moves
+  the keyboard to a box must focus it.
+- Zoom scales the root font size; `px`/`pt` text sizes in the book's CSS are rewritten to follow.
+- Fixed-layout (pre-paginated) books go through the same paginator and are not handled specially.
+- Sample book with a script, links and `px` sizes: `fixtures/sample.epub`.
 **User test:** open a styled EPUB, resize narrow and wide (always two pages), turn pages, zoom, restart.
 
 ## Slice 4: PDF highlights, notes, saving. State: todo

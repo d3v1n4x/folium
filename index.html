@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Book pages are blob: frames that inherit this: it is what keeps their scripts from running. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline' blob: data:; connect-src 'self' blob: ipc: http://ipc.localhost http://page.localhost ws://localhost:1420; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>folium</title>
     <link rel="stylesheet" href="/src/styles.css" />

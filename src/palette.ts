@@ -87,11 +87,15 @@ function list(parent: HTMLElement) {
 /** A menu driven while Ctrl is held: Tab or Up/Down moves, releasing Ctrl runs the selection, Esc cancels. */
 export function openSwitcher(items: Item[], onClose: () => void) {
   const listeners = new AbortController();
-  const rows = list(frame(() => {
+  const el = frame(() => {
     listeners.abort();
     onClose();
-  }));
+  });
+  const rows = list(el);
   rows.show(items, 1); // the previously used one
+  // Takes the keyboard out of a book page, which would otherwise swallow the keys.
+  el.tabIndex = -1;
+  el.focus();
   const options = { capture: true, signal: listeners.signal };
   addEventListener("keydown", (e) => {
     if (e.key === "Control" || e.key === "Shift") return;

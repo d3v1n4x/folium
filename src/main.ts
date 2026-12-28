@@ -6,15 +6,17 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
 import { rain } from "./effects/rain";
+import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
 import { boxOpen, closeBox, type Item, openChoice, openPageBox, openPalette, openSwitcher } from "./palette";
-import { type Place, PdfView } from "./pdf/view";
+import { PdfView } from "./pdf/view";
 import { DoubleShift } from "./shift";
 import { Tabs, tabNames } from "./tabs";
 import { toast } from "./toast";
+import type { Place, Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
-interface Tab extends Saved { view?: PdfView; loading?: Promise<PdfView> }
+interface Tab extends Saved { view?: Viewer; loading?: Promise<Viewer> }
 interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
 
 /** Indexes are what the session stores. */
@@ -26,7 +28,7 @@ let invert = false;
 let theme = 0;
 /** Nothing is saved before the stored session has been read. */
 let restored = false;
-let shown: PdfView | null = null;
+let shown: Viewer | null = null;
 let stopRain: (() => void) | null = null;
 let minimized = false;
 let saveTimer = 0;
@@ -34,6 +36,11 @@ let saveTimer = 0;
 const placeOf = (tab: Tab) => tab.view?.place() ?? tab.place;
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
+const isEpub = (path: string) => /\.epub$/i.test(path);
+const openView = (path: string): Promise<Viewer> =>
+  isEpub(path) ? EpubView.open(path, toast) : PdfView.open(path, toast);
+/** The view on screen, when it is a PDF. */
+const pdf = () => (shown instanceof PdfView ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
 
 function save() {
@@ -69,7 +76,7 @@ async function show() {
   updateRain();
   if (!tab) return;
   try {
-    tab.loading ??= PdfView.open(tab.path, toast);
+    tab.loading ??= openView(tab.path);
     const view = await tab.loading;
     if (!tabs.items.includes(tab)) return view.close();
     tab.view = view;
@@ -132,7 +139,7 @@ function closeAllTabs() {
 
 /** A tab that is not added yet, so a broken file never becomes one. */
 async function load(path: string, place: Place): Promise<Tab> {
-  const tab: Tab = { path, place, loading: PdfView.open(path, toast) };
+  const tab: Tab = { path, place, loading: openView(path) };
   await tab.loading;
   return tab;
 }
@@ -170,14 +177,14 @@ async function reopenTab() {
 }
 
 async function openDialog() {
-  const paths = await open({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  const paths = await open({ multiple: true, filters: [{ name: "Books", extensions: ["pdf", "epub"] }] });
   if (paths) await openPaths(paths);
 }
 
 const focusContent = () => shown?.el.focus();
 
 function goToPage() {
-  const view = shown;
+  const view = pdf();
   if (view) openPageBox(view.page + 1, view.pageCount, (page) => view.jump(page - 1), focusContent);
 }
 
@@ -213,24 +220,25 @@ const commands: Command[] = [
   { title: "close", key: "Ctrl+KeyW", file: true, run: closeTab },
   { title: "close all", key: CLOSE_ALL, file: true, run: closeAllTabs },
   { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
-  { title: "go to page", key: "Ctrl+KeyG", file: true, run: goToPage },
-  { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, run: () => shown?.rotate(-1) },
-  { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, run: () => shown?.rotate(1) },
+  { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true, run: goToPage },
+  { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.rotate(-1) },
+  { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, pdf: true, run: () => pdf()?.rotate(1) },
   { title: "invert", key: "KeyI", run: () => (setInvert(!invert), saveSoon()) },
   { title: "theme", run: chooseTheme },
   { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
   { key: "Ctrl+Tab", file: true, run: switcher },
   { key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
   { key: "ArrowRight", file: true, run: () => shown?.turn(1) },
-  { key: "Shift+ArrowLeft", file: true, run: () => shown?.pan(-1) },
-  { key: "Shift+ArrowRight", file: true, run: () => shown?.pan(1) },
-  { key: "Home", file: true, run: () => shown?.jump(0) },
-  { key: "End", file: true, run: () => shown?.jump(shown.pageCount - 1) },
+  { key: "Shift+ArrowLeft", file: true, run: () => pdf()?.pan(-1) },
+  { key: "Shift+ArrowRight", file: true, run: () => pdf()?.pan(1) },
+  { key: "Home", file: true, run: () => shown?.first() },
+  { key: "End", file: true, run: () => shown?.last() },
   { key: "Alt+ArrowLeft", file: true, run: () => shown?.back() },
   { key: "Alt+ArrowRight", file: true, run: () => shown?.forward() },
 ];
 
-const available = (command: Command) => !command.file || tabs.items.length > 0;
+const available = (command: Command) =>
+  (!command.file || tabs.items.length > 0) && !(command.pdf && isEpub(tabs.current!.path));
 
 const chord = new Chord();
 addEventListener("mousedown", () => chord.reset(), true);
