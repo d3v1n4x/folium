@@ -119,9 +119,21 @@ text quads, link scheme filter, deduplicated missing list.
 **User test:** switch with Ctrl+Tab; open several files at once, one twice; close and reopen; zoom, pan, rotate,
 restart and check the view returns; Ctrl+click an external link; cycle the theme; Ctrl+Q.
 
+## Slice 2c: feedback on slice 2b. State: todo
+**Build:**
+- Reopen closed tab moves from Ctrl+Shift+Tab to Ctrl+Shift+T (also with no file open).
+- Close all: Ctrl+K then W (with or without Ctrl on the W; Ctrl+W right after Ctrl+K must not close just one tab),
+  plus a `close all` palette command. Every closed tab goes on the reopen stack with its place.
+- Hovering an external link shows its full URL (long ones wrap, never cut off).
+- `theme` opens a second list (auto, dark, light; current one selected) instead of cycling.
+
+**Done:** tests for the Ctrl+K chord and for reopening after close all.
+**User test:** close all with Ctrl+K W, reopen with Ctrl+Shift+T from the rain; hover an external link; pick each
+theme from the list.
+
 ## Slice 3: EPUB. State: todo
 **Build:** load EPUB into foliate-js, forced two pages, book CSS, CSP; reuse navigation, history, zoom (text size), invert,
-session (position as CFI), internal links, Ctrl+click external links, tab switcher, theme, palette; message for DRM
+session (position as CFI), internal links, external links (Ctrl+click, URL on hover), tab switcher, theme, palette; message for DRM
 books. Shift+arrows and rotation are PDF only.
 **Done:** tests for CFI position round-trip; a fixture with a `<script>` proves it does not run (check in the real app).
 **User test:** open a styled EPUB, resize narrow and wide (always two pages), turn pages, zoom, restart.

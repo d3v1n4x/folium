@@ -13,8 +13,9 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - **Ctrl+Tab** shows a menu of the open tabs, most recently used first, like the tab switcher of common apps. The
   selection starts on the previously used tab. While Ctrl is held, each further Tab (or Up/Down) moves the selection;
   releasing Ctrl switches to it; Esc cancels.
-- Ctrl+W closes the current tab. **Ctrl+Shift+Tab** reopens the last closed tab; pressing it again and again reopens
-  earlier ones (only tabs closed since the app started).
+- Ctrl+W closes the current tab. **Ctrl+K then W** closes all tabs (Ctrl may stay held or be released before W).
+- **Ctrl+Shift+T** reopens the last closed tab; pressing it again and again reopens earlier ones (only tabs closed
+  since the app started). Tabs closed all at once come back the same way, and it works with no file open.
 - **Ctrl+Q** exits the app.
 - Single window: launching the app again focuses the existing window.
 - Restarting the app restores open tabs, their order, the active tab, positions (vertical and horizontal), zoom and
@@ -26,9 +27,11 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 
 ## Command search (Shift Shift)
 - Pressing Shift twice opens a search box. Typing filters the commands (open files are not listed; use Ctrl+Tab):
-  open, close, reopen closed tab, save, go to page, search in file, bookmarks, highlights, rotate left, rotate right,
+  open, close, close all, reopen closed tab, save, go to page, search in file, bookmarks, highlights, rotate left, rotate right,
   invert, theme, snow, quit.
 - Up/Down selects, Enter runs, Esc closes.
+- `theme` opens a list of **auto**, **dark** and **light** with the current one selected; Up/Down, Enter applies,
+  Esc closes.
 
 ## Reading and navigation
 - PDF: continuous vertical scroll.
@@ -38,6 +41,7 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - Internal links inside a book are clickable.
 - External links open in the default browser on **Ctrl+click** only (`http` and `https` only;
   other kinds are never opened).
+- Hovering an external link shows its full address, so it can be checked before clicking.
 - Ctrl+G: go to page N (PDF only). The box always shows "current page / total".
 - Zoom: **Ctrl+mouse wheel only** (in EPUB it changes text size). No keyboard zoom, no reset shortcut.
 - PDF: **Shift+Left/Right** scrolls sideways when the zoomed page is wider than the window.
@@ -87,8 +91,8 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - With no file open: completely empty, **only Matrix digital rain**. No text, no hints.
 - No toolbar, menu, tab bar or status line: only the content. Errors appear as a short toast. UI text in English.
 - Terminal-style monospace font (JetBrains Mono).
-- Theme: **auto** (follows Windows, the default), **dark** or **light**; the `theme` command cycles through them and the
-  choice is remembered. Dark: black background, green/white text. Light: white background, black text.
+- Theme: **auto** (follows Windows, the default), **dark** or **light**, picked through the `theme` command; the choice
+  is remembered. Dark: black background, green/white text. Light: white background, black text.
 - Book content keeps its own colours and fonts. **I** toggles colour inversion of content, for all tabs, remembered.
 
 ## Snow effect
