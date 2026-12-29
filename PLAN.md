@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (slices 10 to 13, then one user test).
+**Testing mode: full run** (slices 14 to 16, then one user test).
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -274,7 +274,7 @@ loaded memory, exe size; record here and fix obvious outliers.
 - The built exe is copied to `release/folium.exe` (not committed).
 **User test:** daily-use pass over every SPEC section with the release exe.
 
-## Slice 10: feedback on slice 8, calm snow. State: verified
+## Slice 10: feedback on slice 8, calm snow. State: fix in slice 14
 Depends on: 8.
 **Build:** SPEC "Weather effects", the Snow, Wind and "arrive gradually" points. Remove piling, sweeping, snowballs and
 all mouse press/click interception (delete `effects/pile.ts` and its test, and forwarding that only served them). Keep
@@ -292,7 +292,7 @@ fill the screen at once; `npm test`, `npm run build`, `cargo test` pass; seen wo
 - Single instance goes by the app identifier: with the user's folium open, `npm run tauri dev -- --config <json with
   another identifier>` runs a separate instance.
 
-## Slice 11: rain and the effect command. State: verified
+## Slice 11: rain and the effect command. State: fix in slices 14 and 15
 Depends on: 10.
 **Build:** the rest of SPEC "Weather effects": rain (same engine as snow), the `effect` command and its box with the
 slide switch, removal of the flake button and `snow` command. Store on/off and the chosen effect in settings (the old
@@ -307,7 +307,7 @@ and build pass; seen working in the real app in a PDF and an EPUB, both themes.
 - Session fields and settings: `weather` (on) and `raindrops` (rain rather than snow).
 - The box is `openSwitch` in `palette.ts`. The cursor starts on the switch; `effect` is listed with no file open too.
 
-## Slice 12: open files from Windows. State: verified
+## Slice 12: open files from Windows. State: done
 Depends on: 11.
 **Build:** SPEC "Open files and session", the files given by Windows. Both paths: the process's own arguments at first
 launch (held in Rust until the frontend has restored the session) and the arguments the single-instance plugin passes
@@ -323,7 +323,7 @@ check both tabs.
   after restoring the session and on each `launched` event, one batch at a time.
 - Files arriving while a question or the note editor is open wait until it closes; other boxes are closed.
 
-## Slice 13: remember the window. State: verified
+## Slice 13: remember the window. State: done
 Depends on: 12.
 **Build:** SPEC "Open files and session", the window point. Store it with the rest of the data (debug runs must honour
 `FOLIUM_DATA_DIR`, so automated runs leave the real one alone). Closing while maximized or minimized must not lose the
@@ -338,3 +338,63 @@ close, reopen; restore down gives the earlier size).
   and the window placement alone has a snapped window's size from before snapping.
 - Out of reach means no grabbable part of the title bar is on a work area; the window is then centred on the primary
   screen.
+
+## Slice 14: feedback on slices 10 and 11, finer snow and a real shower. State: todo
+Depends on: 11.
+**Build:** SPEC "Weather effects", the Snow and Rain points.
+- Snow (`effects/snowflake.ts`): flakes were too big (14 to 32 px) and heavy. Make them about 6 to 14 px, hairline
+  strokes, no thick rim, still readable on white and on black; clearer when near, fainter when far. A slow tumble (the
+  sprite narrowed and widened along one axis as it turns) makes them look thin. Smaller flakes allow more of them.
+- Rain (`effects/raindrop.ts`, `RAINFALL`): long thin streaks (about 20 to 40 px), about 900 to 1400 px/s, a slight
+  slant shared by all, roughly 150 to 300 on screen in a normal window. Even: a constant rate (no swell, no random
+  gaps, those are for snow) and x spread evenly without a visible pattern (e.g. golden-ratio steps with jitter).
+  Several drops arrive per frame: spread their start heights over the distance fallen in a frame, or they form rows.
+- The breeze still only bends what is near the pointer. The page under the effect stays readable.
+
+**Done:** tests: rain covers every part of the width within a second and its number on screen stays steady; snow still
+arrives gradually; all tests and the build pass; screenshots of both on a white page and on the inverted black one were
+looked at, zoomed in, and look right.
+**User test:** snow, then rain, on a light and an inverted page.
+
+## Slice 15: command search feedback. State: todo
+Depends on: 14.
+**Build:** SPEC "Command search" and the first point of "Weather effects".
+- `openPalette`: no list while the box is empty.
+- Every entry of `commands` in `main.ts` gets a title. The Ctrl+Tab switcher needs Ctrl held, so `switch tab` run from the
+  palette opens a plain list instead, starting on the previously used tab.
+- Taking the focus to the search input drops the selection of the main document: keep its range and put it back when the
+  box closes, before the command runs. (A book page of an EPUB keeps its own.)
+- `effect` uses the same list as `theme` (`openChoice`); delete `openSwitch`, its CSS and tests. The stored settings
+  (`weather`, `raindrops`) stay as they are.
+- Left in the `theme`, `effect` and `switch tab` lists reopens the search with the text it had. Questions
+  (Save / Discard) do not react to Left.
+- `restart`: goes through the normal window close, so saving, the questions and the window frame are shared with quit. Once
+  that is settled the frontend tells Rust to relaunch; a cancelled close must forget it. On `RunEvent::Exit` call
+  `tauri_plugin_single_instance::destroy`, then start `current_exe` **without arguments**. Not `app.restart()`: it repeats
+  the arguments, which would open the files of the first launch again.
+
+**Done:** tests for the empty palette, back with the typed text, and that every command has a title; all tests and the
+build pass; seen in the real app: highlight a selection from the palette in a PDF and an EPUB, restart (also started
+with a file argument, also cancelled and then quit).
+**User test:** Shift Shift, type, theme / effect and Left; restart.
+**Notes:** `tauri dev` ends with the app, so test restart on `npm run tauri build -- --debug --no-bundle`: it still
+honours `FOLIUM_DATA_DIR`, embeds the frontend and has no `window.openPath` (pass files as arguments).
+
+## Slice 16: grab the page, plain Ctrl+G. State: todo
+Depends on: 15.
+**Build:** SPEC "Reading and navigation", the grab and Ctrl+G points.
+- Remove `pan` and the Shift+Left/Right commands.
+- Drag in `PdfView`: a press on a text line (between its first and last character, spaces included, on turned pages
+  too) selects as before; anywhere else, or with Ctrl, it grabs. Not on the scrollbars. After about 4 px it counts as
+  a drag and the click that follows does nothing (no link, no highlight selection, no note). A grab clears the text
+  selection and gives the page the focus. Drag from the start point, not step by step, so rounding does not add up;
+  end it on mouse up, lost button, lost window focus or the wheel. Releasing outside the window works.
+- Cursors: grab, grabbing, text, pointer on links.
+- Ctrl+G box: remove "current / total". The counter at the bottom right stays.
+- Bring `README.md` in line. Finish with the release build copied to `release/folium.exe`. If the user has that exe
+  open, do not stop it: rename it to `folium.old.exe` first (Windows allows that while it runs).
+
+**Done:** test for what counts as text (also between words and on a rotated line); all tests and the build pass; seen
+in the real app over CDP: drag in all four directions when zoomed, on a rotated page, Ctrl+drag over text, plain
+selection, click on a link and on a highlight.
+**User test:** zoom in, drag the page around, select text, Ctrl+drag over text, Ctrl+G.

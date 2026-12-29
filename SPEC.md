@@ -31,12 +31,18 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - The Windows title bar shows the file name, with `*` when it has unsaved changes.
 
 ## Command search (Shift Shift)
-- Pressing Shift twice opens a search box. Typing filters the commands (open files are not listed; use Ctrl+Tab):
-  open, close, close all, reopen closed tab, save, go to page, search in file, bookmarks, highlights, rotate left, rotate right,
-  invert, theme, effect, quit.
-- Up/Down selects, Enter runs, Esc closes.
-- `theme` opens a list of **auto**, **dark** and **light** with the current one selected; Up/Down, Enter applies,
-  Esc closes.
+- Pressing Shift twice opens a search bar and nothing else: no list until something is typed, and none again when it is
+  emptied. Typing filters the commands.
+- It finds **every** command that can run at the moment, whether or not it has a shortcut: also highlight, highlight
+  with note, edit note, delete highlight, add bookmark, switch tab, previous / next page, first / last page, back, forward.
+  A shortcut is shown beside its command. Open files are not found here (`switch tab` lists them).
+- Up/Down selects, Enter or a click runs, Esc closes. Text selected in the book stays selected, so it can be highlighted
+  from here.
+- `theme` opens a list of **auto**, **dark** and **light**; `effect` one of **off**, **rain** and **snow**; `switch tab`
+  one of the open tabs. The current theme or effect starts selected. Up/Down, Enter or a click applies and closes, Esc
+  closes, **Left** goes back to the search bar as it was, with the typed text.
+- `restart` closes the app like Ctrl+Q (asking about unsaved changes, Esc cancels) and starts it again with everything
+  restored.
 
 ## Reading and navigation
 - PDF: continuous vertical scroll.
@@ -47,9 +53,11 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - External links open in the default browser on **Ctrl+click** only (`http` and `https` only;
   other kinds are never opened).
 - Hovering an external link shows its full address, so it can be checked before clicking.
-- Ctrl+G: go to page N (PDF only). The box always shows "current page / total".
+- Ctrl+G: go to page N (PDF only). The box holds only the number being typed.
 - Zoom: **Ctrl+mouse wheel only** (in EPUB it changes text size). No keyboard zoom, no reset shortcut.
-- PDF: **Shift+Left/Right** scrolls sideways when the zoomed page is wider than the window.
+- PDF: the page can be grabbed with the left mouse button and dragged in any direction. Pressing on text selects it
+  instead; with **Ctrl** held, the drag grabs the page there too. The cursor shows which of the two a press does. A press
+  without movement is still a click.
 - PDF: **Ctrl+Shift+Left/Right** rotates all pages of the current tab by 90° counter-clockwise / clockwise. This only
   changes the view, never the file.
 - Ctrl+C copies the selected text.
@@ -108,16 +116,12 @@ hacker / classy / dark style. Build exactly what is listed here, nothing more.
 - Book content keeps its own colours and fonts. **I** toggles colour inversion of content, for all tabs, remembered.
 
 ## Weather effects
-- Off by default. The `effect` command (Shift Shift) opens a small box with an on/off slide switch. While it is on,
-  the box also shows the choices **snow** and **rain**, one at a time, the current one marked. Up/Down moves, Enter or a
-  click applies, Left/Right slides the switch, Esc or a click outside closes. The box stays open after a change.
-- On/off and the chosen effect are remembered; the first time it is switched on, it snows.
+- Off by default. The `effect` command (Shift Shift) picks **off**, **rain** or **snow**; the choice is remembered.
 - There is no on-screen button. The effect runs only while a file is open.
-- **Snow:** real snowflake shapes (six arms, several variants), slowly drifting and turning, calm. Nothing settles:
-  flakes leave at the bottom of the window.
-- **Rain:** like the snow, but raindrops: thin short streaks, faster than snow yet gentle and sparse. No splashes, no
-  puddles.
-- Both arrive gradually from above and unevenly, never all at once.
+- **Snow:** small, thin, delicate ice crystals (six arms, several variants), slowly drifting and turning, calm and natural.
+  They arrive gradually and unevenly from above. Nothing settles: flakes leave at the bottom of the window.
+- **Rain:** a steady shower: long thin streaks, fast, falling evenly over the whole width all the time, with no gaps,
+  patches or pauses. It starts everywhere at once from above. No splashes, no puddles.
 - **Wind:** sweeping the mouse is a light breeze. Only the flakes or drops near the pointer's path are pushed, slightly,
   in the direction of the sweep, then settle back into their natural fall. The rest of the window is unaffected.
 - The effect never blocks clicking or selecting the content underneath, and never covers it with anything that stays.
