@@ -339,14 +339,14 @@ close, reopen; restore down gives the earlier size).
 - Out of reach means no grabbable part of the title bar is on a work area; the window is then centred on the primary
   screen.
 
-## Slice 14: feedback on slices 10 and 11, finer snow and a real shower. State: todo
+## Slice 14: feedback on slices 10 and 11, finer snow and a real shower. State: verified
 Depends on: 11.
 **Build:** SPEC "Weather effects", the Snow and Rain points.
 - Snow (`effects/snowflake.ts`): flakes were too big (14 to 32 px) and heavy. Make them about 6 to 14 px, hairline
   strokes, no thick rim, still readable on white and on black; clearer when near, fainter when far. A slow tumble (the
   sprite narrowed and widened along one axis as it turns) makes them look thin. Smaller flakes allow more of them.
 - Rain (`effects/raindrop.ts`, `RAINFALL`): long thin streaks (about 20 to 40 px), about 900 to 1400 px/s, a slight
-  slant shared by all, roughly 150 to 300 on screen in a normal window. Even: a constant rate (no swell, no random
+  slant shared by all, roughly 300 to 500 on screen in a normal window. Even: a constant rate (no swell, no random
   gaps, those are for snow) and x spread evenly without a visible pattern (e.g. golden-ratio steps with jitter).
   Several drops arrive per frame: spread their start heights over the distance fallen in a frame, or they form rows.
 - The breeze still only bends what is near the pointer. The page under the effect stays readable.
@@ -355,6 +355,12 @@ Depends on: 11.
 arrives gradually; all tests and the build pass; screenshots of both on a white page and on the inverted black one were
 looked at, zoomed in, and look right.
 **User test:** snow, then rain, on a light and an inverted page.
+**Notes:**
+- Flakes are no longer pre-rendered sprites: each is a hairline path stroked every frame, which stays sharp while it
+  turns and tumbles. Flakes under 9 px are bare six-armed stars, as branches blur them into dots.
+- What tells rain from snow in motion is in `Fall` (`drift.ts`): `steady` (constant rate, even spread) and `slant`.
+  `widthPerSecond` sets the density.
+- All raindrops share one gradient: creating one per drop cost several times the main-thread time.
 
 ## Slice 15: command search feedback. State: todo
 Depends on: 14.

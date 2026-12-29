@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Drift, MARGIN, type Particle, RAINFALL, REACH, SNOWFALL } from "./drift";
+import { Drift, MARGIN, type Particle, RAINFALL, REACH } from "./drift";
 
 /** The same numbers on every run. */
 function seeded(seed = 1) {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
 
-const flake = (x: number, y: number): Particle => ({ x, y, depth: 0, shape: 0, angle: 0, spin: 0, phase: 0, vx: 0, vy: 0 });
+const flake = (x: number, y: number): Particle => ({ x, y, depth: 0, shape: 0, angle: 0, spin: 0, tumble: 0, phase: 0, vx: 0, vy: 0 });
 
 function run(drift: Drift, seconds: number, width = 1200, height = 800) {
   for (let i = 0; i < seconds * 60; i++) drift.step(1 / 60, width, height);
@@ -26,7 +26,7 @@ describe("Drift", () => {
     expect(drift.particles).toHaveLength(0);
     run(drift, 1);
     const early = drift.particles.length;
-    expect(early).toBeLessThan(10);
+    expect(early).toBeLessThan(20);
     expect(Math.max(...drift.particles.map((p) => p.y))).toBeLessThan(60);
     run(drift, 60);
     expect(drift.particles.length).toBeGreaterThan(early * 5);
@@ -60,20 +60,55 @@ describe("Drift", () => {
     expect(drift.particles[0].y).toBeLessThan(150);
   });
 
-  it("lets rain fall straight and much faster than snow, about as sparse", () => {
-    const drop = flake(100, 100);
-    const rain = holding(drop);
+  it("lets rain fall fast, all of it at the same slight slant", () => {
+    const far = flake(100, 100);
+    const close = { ...flake(500, 100), depth: 1 };
+    const rain = holding(far, close);
     rain.fall = RAINFALL;
-    run(rain, 1);
-    expect(drop.x).toBe(100);
-    expect(drop.y - 100).toBeGreaterThan(5 * (SNOWFALL.speed + SNOWFALL.extra));
+    rain.step(0.1, 1200, 800);
+    expect(far.y - 100).toBeCloseTo(90);
+    expect(close.y - 100).toBeCloseTo(140);
+    expect((far.x - 100) / (far.y - 100)).toBeCloseTo(RAINFALL.slant);
+    expect((close.x - 500) / (close.y - 100)).toBeCloseTo(RAINFALL.slant);
+  });
 
+  it("lets rain fall on every part of the width within a second, top and bottom", () => {
     const shower = new Drift(seeded(), RAINFALL);
-    run(shower, 0.25);
-    expect(shower.particles.length).toBeLessThan(10);
-    run(shower, 30);
-    expect(shower.particles.length).toBeGreaterThan(10);
-    expect(shower.particles.length).toBeLessThan(100);
+    const low = new Set<number>();
+    const start = new Set<number>();
+    for (let i = 0; i < 180; i++) {
+      shower.step(1 / 60, 1200, 800);
+      for (const { x, y } of shower.particles) {
+        if (i < 60) start.add(Math.floor(x / 20));
+        // Low on the window too, where the slant has carried them along.
+        if (i >= 120 && y >= 600) low.add(Math.floor(x / 40));
+      }
+    }
+    for (let part = 0; part < 60; part++) expect(start).toContain(part);
+    for (let part = 0; part < 30; part++) expect(low).toContain(part);
+  });
+
+  it("keeps the number of raindrops steady", () => {
+    const shower = new Drift(seeded(), RAINFALL);
+    run(shower, 1.5);
+    const counts: number[] = [];
+    for (let i = 0; i < 600; i++) {
+      shower.step(1 / 60, 1200, 800);
+      counts.push(shower.particles.length);
+    }
+    expect(Math.min(...counts)).toBeGreaterThan(150);
+    expect(Math.max(...counts)).toBeLessThan(450);
+    expect(Math.max(...counts)).toBeLessThan(Math.min(...counts) * 1.15);
+  });
+
+  it("does not let raindrops arrive in rows, however long a frame takes", () => {
+    const shower = new Drift(seeded(), RAINFALL);
+    shower.step(0.05, 1200, 800);
+    const rows = shower.particles.map((p) => p.y).sort((a, b) => a - b);
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows[0]).toBeLessThan(6);
+    expect(rows[rows.length - 1]).toBeGreaterThan(40);
+    expect(new Set(rows).size).toBe(rows.length);
   });
 
   it("pushes only what is near the pointer's path, the way of the sweep", () => {

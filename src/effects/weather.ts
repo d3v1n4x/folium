@@ -1,6 +1,6 @@
 import { Drift, type Point, RAINFALL, SNOWFALL } from "./drift";
 import { raindrop } from "./raindrop";
-import { SHAPES, SIZES, snowflakes } from "./snowflake";
+import { snowflake } from "./snowflake";
 
 /** A pointer that was still, or away, for longer than this starts a new sweep. */
 const SWEEP_GAP_MS = 150;
@@ -19,8 +19,6 @@ export function createWeather(parent: HTMLElement) {
   canvas.className = "weather";
   const g = canvas.getContext("2d")!;
   const drift = new Drift();
-  let sprites: HTMLCanvasElement[][] = [];
-  let spritesRatio = 0;
   let state: WeatherState = "off";
   let kind: Weather = "snow";
   let frame = 0;
@@ -37,19 +35,9 @@ export function createWeather(parent: HTMLElement) {
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, width, height);
-    if (kind === "rain") {
-      for (const drop of drift.particles) raindrop(g, drop, drift.fall, ratio);
-      return;
-    }
-    if (spritesRatio !== ratio) sprites = snowflakes((spritesRatio = ratio));
-    g.globalAlpha = 0.9;
-    for (const { x, y, angle, depth, shape } of drift.particles) {
-      const i = Math.min(SIZES.length - 1, Math.floor(depth * SIZES.length));
-      const size = SIZES[i];
-      const cos = Math.cos(angle) * ratio;
-      const sin = Math.sin(angle) * ratio;
-      g.setTransform(cos, sin, -sin, cos, x * ratio, y * ratio);
-      g.drawImage(sprites[Math.floor(shape * SHAPES)][i], -size / 2, -size / 2, size, size);
+    for (const particle of drift.particles) {
+      if (kind === "rain") raindrop(g, particle, drift.fall, ratio);
+      else snowflake(g, particle, ratio);
     }
   }
 
