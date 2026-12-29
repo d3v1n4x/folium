@@ -362,7 +362,7 @@ looked at, zoomed in, and look right.
   `widthPerSecond` sets the density.
 - All raindrops share one gradient: creating one per drop cost several times the main-thread time.
 
-## Slice 15: command search feedback. State: todo
+## Slice 15: command search feedback. State: verified
 Depends on: 14.
 **Build:** SPEC "Command search" and the first point of "Weather effects".
 - `openPalette`: no list while the box is empty.
@@ -383,8 +383,13 @@ Depends on: 14.
 build pass; seen in the real app: highlight a selection from the palette in a PDF and an EPUB, restart (also started
 with a file argument, also cancelled and then quit).
 **User test:** Shift Shift, type, theme / effect and Left; restart.
-**Notes:** `tauri dev` ends with the app, so test restart on `npm run tauri build -- --debug --no-bundle`: it still
-honours `FOLIUM_DATA_DIR`, embeds the frontend and has no `window.openPath` (pass files as arguments).
+**Notes:**
+- `tauri dev` ends with the app, so test restart on `npm run tauri build -- --debug --no-bundle`: it still honours
+  `FOLIUM_DATA_DIR`, embeds the frontend and has no `window.openPath` (pass files as arguments).
+- `title` is required in `Command`, so the compiler (`npm run build`), not a test, checks that every command has one.
+  `pick` is what the search runs when `run` needs its keys held (`switch tab`).
+- After a restart the window sometimes opens behind another app (2 of 7 automated runs). Relaunching while the old window
+  is still there, also with `AllowSetForegroundWindow`, was no clear improvement.
 
 ## Slice 16: grab the page, plain Ctrl+G. State: todo
 Depends on: 15.

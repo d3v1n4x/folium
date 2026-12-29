@@ -71,18 +71,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   background: none; color: inherit; font: inherit;
 }
 .box.note { max-height: 60vh; overflow: auto; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-/* The effect box: a slide switch, then the choices with a dot on the current one. */
-.box.switch { width: 220px; }
-.box.switch li { align-items: center; }
-.box.switch li[hidden] { display: none; }
-.box.switch li[role="radio"] i::after { content: "\25CB"; font-style: normal; }
-.box.switch li[role="radio"][aria-checked="true"] i::after { content: "\25CF"; }
-.box.switch li[role="switch"] i { position: relative; width: 26px; height: 12px; border: 1px solid; border-radius: 7px; }
-.box.switch li[role="switch"] i::after {
-  content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%;
-  background: currentColor; opacity: 0.5; transition: translate 0.15s;
-}
-.box.switch li[role="switch"][aria-checked="true"] i::after { translate: 14px 0; opacity: 1; }
 /* The first lines of a hovered note. */
 .tip {
   position: fixed; z-index: 4; max-width: 360px; padding: 4px 10px; pointer-events: none;
@@ -91,6 +79,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
 .box ul:first-child { border-top: 0; }
+.box ul:empty { display: none; }
 /* A highlight: its text and where it is, then its note. */
 .box.marks li { flex-wrap: wrap; row-gap: 2px; }
 .box.marks li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

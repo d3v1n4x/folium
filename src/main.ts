@@ -7,11 +7,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
 import { rain } from "./effects/rain";
-import { createWeather, type Weather } from "./effects/weather";
+import { createWeather } from "./effects/weather";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
 import {
-  answered, ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch, openSwitch,
+  answered, ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch,
   openSwitcher,
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
@@ -28,8 +28,7 @@ interface Session { tabs: Saved[]; active: number; invert: boolean; theme: numbe
 /** Indexes are what the session stores. */
 const THEMES = [null, "dark", "light"] as const;
 const THEME_NAMES = ["auto", "dark", "light"];
-/** The session stores whether the second is chosen. */
-const WEATHERS: Weather[] = ["snow", "rain"];
+const EFFECT_NAMES = ["off", "rain", "snow"];
 
 const tabs = new Tabs<Tab, Saved>();
 let invert = false;
@@ -123,16 +122,20 @@ function saveSoon() {
 /** The weather falls only over an open file; it rests while the window is minimized. */
 function updateWeather() {
   const state = !weatherOn || !tabs.current ? "off" : minimized ? "paused" : "on";
-  weather.set(state, WEATHERS[Number(raindrops)]);
+  weather.set(state, raindrops ? "rain" : "snow");
 }
 
 function chooseEffect() {
-  openSwitch("effect", WEATHERS, weatherOn, Number(raindrops), (on, chosen) => {
-    weatherOn = on;
-    raindrops = chosen === 1;
-    updateWeather();
-    saveSoon();
-  }, focusContent);
+  const items = EFFECT_NAMES.map((label, i) => ({
+    label,
+    run: () => {
+      weatherOn = i > 0;
+      if (weatherOn) raindrops = i === 1;
+      updateWeather();
+      saveSoon();
+    },
+  }));
+  openChoice(items, !weatherOn ? 0 : raindrops ? 1 : 2, focusContent, backToSearch);
 }
 
 /** The rain runs only while nothing is open and the window can be seen. */
@@ -332,14 +335,22 @@ async function bookmarkHere() {
 }
 
 /** The open tabs, most recently used first. */
-function switcher() {
+function tabItems(): Item[] {
   const titles = names();
-  const items: Item[] = tabs.byRecency().map((tab) => ({
+  return tabs.byRecency().map((tab) => ({
     label: titles[tabs.items.indexOf(tab)] + mark(tab),
     hint: tab.path.slice(0, -fileName(tab.path).length - 1),
     run: () => activate(tabs.items.indexOf(tab)),
   }));
-  openSwitcher(items, focusContent);
+}
+
+function switcher() {
+  openSwitcher(tabItems(), focusContent);
+}
+
+/** Starts on the previously used tab, like the switcher. */
+function chooseTab() {
+  openChoice(tabItems(), 1, focusContent, backToSearch);
 }
 
 function setInvert(on: boolean) {
@@ -349,7 +360,7 @@ function setInvert(on: boolean) {
 
 function chooseTheme() {
   const items = THEME_NAMES.map((label, i) => ({ label, run: () => (setTheme(i), saveSoon()) }));
-  openChoice(items, theme, focusContent);
+  openChoice(items, theme, focusContent, backToSearch);
 }
 
 /** Applies to the title bar and, through prefers-color-scheme, to the page. */
@@ -363,14 +374,14 @@ const commands: Command[] = [
   { title: "close", key: "Ctrl+KeyW", file: true, run: () => void closeTab() },
   { title: "close all", key: CLOSE_ALL, file: true, run: () => void closeAllTabs() },
   { title: "save", key: "Ctrl+KeyS", file: true, run: saveCurrent },
-  { key: "KeyH", file: true, run: () => shown?.highlight(false) },
-  { key: "KeyN", file: true, run: () => shown?.highlight(true) },
-  { key: "KeyU", file: true, run: () => shown?.editNote() },
-  { key: "KeyD", file: true, run: () => shown?.deleteSelected() },
+  { title: "highlight", key: "KeyH", file: true, run: () => shown?.highlight(false) },
+  { title: "highlight with note", key: "KeyN", file: true, run: () => shown?.highlight(true) },
+  { title: "edit note", key: "KeyU", file: true, run: () => shown?.editNote() },
+  { title: "delete highlight", key: "KeyD", file: true, run: () => shown?.deleteSelected() },
   { title: "highlights", key: "Ctrl+KeyL", file: true, run: () => void highlightList() },
   { title: "search in file", key: "Ctrl+KeyF", file: true, run: searchFile },
   { title: "bookmarks", key: "Ctrl+KeyB", file: true, run: () => void bookmarks() },
-  { key: "Ctrl+KeyD", file: true, run: () => void bookmarkHere() },
+  { title: "add bookmark", key: "Ctrl+KeyD", file: true, run: () => void bookmarkHere() },
   { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
   { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true, run: goToPage },
   { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.rotate(-1) },
@@ -379,15 +390,16 @@ const commands: Command[] = [
   { title: "theme", run: chooseTheme },
   { title: "effect", run: chooseEffect },
   { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
-  { key: "Ctrl+Tab", file: true, run: switcher },
-  { key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
-  { key: "ArrowRight", file: true, run: () => shown?.turn(1) },
-  { key: "Shift+ArrowLeft", file: true, run: () => pdf()?.pan(-1) },
-  { key: "Shift+ArrowRight", file: true, run: () => pdf()?.pan(1) },
-  { key: "Home", file: true, run: () => shown?.first() },
-  { key: "End", file: true, run: () => shown?.last() },
-  { key: "Alt+ArrowLeft", file: true, run: () => shown?.back() },
-  { key: "Alt+ArrowRight", file: true, run: () => shown?.forward() },
+  { title: "restart", run: restart },
+  { title: "switch tab", key: "Ctrl+Tab", file: true, run: switcher, pick: chooseTab },
+  { title: "previous page", key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
+  { title: "next page", key: "ArrowRight", file: true, run: () => shown?.turn(1) },
+  { title: "scroll left", key: "Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.pan(-1) },
+  { title: "scroll right", key: "Shift+ArrowRight", file: true, pdf: true, run: () => pdf()?.pan(1) },
+  { title: "first page", key: "Home", file: true, run: () => shown?.first() },
+  { title: "last page", key: "End", file: true, run: () => shown?.last() },
+  { title: "back", key: "Alt+ArrowLeft", file: true, run: () => shown?.back() },
+  { title: "forward", key: "Alt+ArrowRight", file: true, run: () => shown?.forward() },
 ];
 
 const available = (command: Command) =>
@@ -397,12 +409,25 @@ const chord = new Chord();
 addEventListener("mousedown", () => chord.reset(), true);
 addEventListener("blur", () => chord.reset());
 
-function palette() {
+/** What was typed when the search last closed. */
+let searched = "";
+const backToSearch = () => palette(searched);
+
+function palette(text = "") {
   chord.reset();
+  // The search input takes the selection away from a PDF page; a book page is a document with its own.
+  const selection = getSelection()!;
+  const range = selection.isCollapsed ? null : selection.getRangeAt(0).cloneRange();
   const actions: Item[] = commands
-    .filter((c) => c.title && available(c))
-    .map((c) => ({ label: c.title!, hint: c.key?.replace(/Key|Arrow/g, ""), run: c.run }));
-  openPalette(actions, focusContent);
+    .filter(available)
+    .map((c) => ({ label: c.title, hint: c.key?.replace(/Key|Arrow/g, ""), run: c.pick ?? c.run }));
+  openPalette(actions, (typed) => {
+    searched = typed;
+    focusContent();
+    if (!range) return;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, text);
 }
 
 const doubleShift = new DoubleShift();
@@ -486,12 +511,20 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
 });
 
 let closing = false;
+/** The close under way is to start the app again. */
+let restarting = false;
+function restart() {
+  restarting = true;
+  void getCurrentWindow().close();
+}
 void getCurrentWindow().onCloseRequested(async (event) => {
   if (closing) return event.preventDefault();
   closing = true;
-  if (await settleAll()) await save();
-  else event.preventDefault();
-  closing = false;
+  if (await settleAll()) {
+    await save();
+    if (restarting) await invoke("relaunch");
+  } else event.preventDefault();
+  closing = restarting = false;
 });
 
 // Files from Windows are opened one batch at a time, after the stored session is back.

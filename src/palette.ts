@@ -128,10 +128,13 @@ export function openSwitcher(items: Item[], onClose: () => void) {
   addEventListener("blur", closeBox, { signal: listeners.signal });
 }
 
-export function openPalette(items: Item[], onClose: () => void) {
-  const { el, input } = box(onClose);
+/** A search over the items, listed only once something is typed. `onClose` gets the text, to open it again as it was. */
+export function openPalette(items: Item[], onClose: (text: string) => void, text = "") {
+  const { el, input } = box(() => onClose(input.value));
+  input.value = text;
   const rows = list(el);
-  const filter = () => rows.show(items.filter((item) => matches(input.value, `${item.label} ${item.hint ?? ""}`)));
+  const found = (item: Item) => matches(input.value, `${item.label} ${item.hint ?? ""}`);
+  const filter = () => rows.show(input.value.trim() ? items.filter(found) : []);
   input.addEventListener("input", filter);
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
@@ -144,8 +147,8 @@ export function openPalette(items: Item[], onClose: () => void) {
   filter();
 }
 
-/** A short list to pick from, starting on the current value. */
-export function openChoice(items: Item[], current: number, onClose: () => void, question?: string) {
+/** A short list to pick from, starting on the current value. Left goes `back`; a question has nowhere to go back to. */
+export function openChoice(items: Item[], current: number, onClose: () => void, back?: () => void, question?: string) {
   const el = frame(onClose, question !== undefined);
   if (question !== undefined) {
     const title = document.createElement("p");
@@ -162,75 +165,11 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
     else if (e.code === "ArrowUp") rows.move(-1);
     else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
     else if (e.code === "Escape") closeBox();
+    else if (e.code === "ArrowLeft" && back) {
+      closeBox();
+      back();
+    }
   });
-  el.focus();
-}
-
-/**
- * A slide switch and, while it is on, the choices with the current one marked. It stays open after a change: Up/Down
- * moves, Enter or a click applies, Left/Right slides the switch.
- */
-export function openSwitch(
-  title: string,
-  choices: string[],
-  on: boolean,
-  chosen: number,
-  onChange: (on: boolean, chosen: number) => void,
-  onClose: () => void,
-) {
-  const el = frame(onClose);
-  el.classList.add("switch");
-  const list = document.createElement("ul");
-  el.append(list);
-  const rows = [title, ...choices].map((text, i) => {
-    const row = document.createElement("li");
-    const label = document.createElement("span");
-    label.textContent = text;
-    row.append(label, document.createElement("i"));
-    row.setAttribute("role", i ? "radio" : "switch");
-    row.addEventListener("click", () => {
-      selected = i;
-      apply();
-    });
-    list.append(row);
-    return row;
-  });
-  let selected = 0; // the switch, so that Enter right away slides it
-
-  const render = () => {
-    if (!on) selected = 0;
-    rows.forEach((row, i) => {
-      row.hidden = i > 0 && !on;
-      row.classList.toggle("selected", i === selected);
-      row.setAttribute("aria-checked", String(i ? i - 1 === chosen : on));
-    });
-  };
-  const set = (nextOn: boolean, nextChosen: number) => {
-    if (nextOn === on && nextChosen === chosen) return render();
-    on = nextOn;
-    chosen = nextChosen;
-    render();
-    onChange(on, chosen);
-  };
-  const apply = () => (selected ? set(on, selected - 1) : set(!on, chosen));
-  const move = (step: number) => {
-    const count = on ? rows.length : 1;
-    selected = (selected + step + count) % count;
-    render();
-  };
-
-  el.tabIndex = -1;
-  el.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (e.code === "ArrowDown") move(1);
-    else if (e.code === "ArrowUp") move(-1);
-    else if (e.code === "ArrowLeft") set(false, chosen);
-    else if (e.code === "ArrowRight") set(true, chosen);
-    else if (e.code === "Enter" || e.code === "NumpadEnter") apply();
-    else if (e.code === "Escape") closeBox();
-  });
-  render();
   el.focus();
 }
 
@@ -259,7 +198,7 @@ export function ask(question: string, choices: string[], onClose: () => void): P
     let chosen: number | null = null;
     const items = choices.map((label, i) => ({ label, run: () => (chosen = i) }));
     // The box closes before the chosen item runs.
-    openChoice(items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), question);
+    openChoice(items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), undefined, question);
   });
 }
 
