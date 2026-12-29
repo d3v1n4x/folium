@@ -11,14 +11,17 @@
 }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); user-select: none; }
 
-.scroll { height: 100%; overflow: auto; outline: none; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); }
+.scroll { height: 100%; overflow: auto; outline: none; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); cursor: grab; }
 .pages { position: relative; margin: 0 auto; }
 .page { position: absolute; left: 0; right: 0; margin: 0 auto; background: #fff; }
 .turn { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .page canvas { display: block; width: 100%; height: 100%; }
 .inverted .page { background: #000; }
 .inverted .page canvas { filter: invert(1); }
-.on-link, .on-link .text { cursor: pointer; }
+/* What a press does: select text, follow a link, or (anywhere else) grab the page. */
+.scroll.on-text { cursor: text; }
+.scroll.on-link { cursor: pointer; }
+.scroll.grabbing { cursor: grabbing; }
 .outline { position: absolute; inset: 0; pointer-events: none; }
 .outline div { position: absolute; transform-origin: 0 0; }
 .outline .selected { outline: 2px solid #070; }
@@ -39,7 +42,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 /* Inverted along with the page, magenta comes out as terminal green. */
 .inverted .epub { filter: invert(1); --mark: #f0f; --mark-edge: #f8f; --match: #04f; --match-current: #08f; }
 
-.text { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; cursor: text; opacity: 0.3; }
+.text { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; opacity: 0.3; }
 .text span { position: absolute; z-index: 1; white-space: pre; transform-origin: 0 0; color: transparent; font-family: sans-serif; }
 .text .end { position: absolute; inset: 100% 0 0; }
 .text.selecting .end { inset: 0; }
@@ -62,8 +65,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .box li { display: flex; gap: 12px; justify-content: space-between; padding: 5px 12px; white-space: nowrap; cursor: pointer; }
 .box li.selected { background: var(--fg); color: var(--bg); }
 .box li small { overflow: hidden; text-overflow: ellipsis; opacity: 0.6; font: inherit; }
-.box.goto { display: flex; align-items: center; width: 220px; }
-.box.goto span { padding-right: 12px; white-space: nowrap; }
+.box.goto { width: 220px; }
 .box:focus { outline: none; }
 .box p { margin: 0; padding: 8px 12px; overflow-wrap: anywhere; border-bottom: 1px solid var(--dim); }
 .box textarea {

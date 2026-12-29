@@ -278,7 +278,7 @@ const focusContent = () => shown?.el.focus();
 
 function goToPage() {
   const view = pdf();
-  if (view) openPageBox(view.page + 1, view.pageCount, (page) => view.jump(page - 1), focusContent);
+  if (view) openPageBox(view.pageCount, (page) => view.jump(page - 1), focusContent);
 }
 
 async function highlightList() {
@@ -394,8 +394,6 @@ const commands: Command[] = [
   { title: "switch tab", key: "Ctrl+Tab", file: true, run: switcher, pick: chooseTab },
   { title: "previous page", key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
   { title: "next page", key: "ArrowRight", file: true, run: () => shown?.turn(1) },
-  { title: "scroll left", key: "Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.pan(-1) },
-  { title: "scroll right", key: "Shift+ArrowRight", file: true, pdf: true, run: () => pdf()?.pan(1) },
   { title: "first page", key: "Home", file: true, run: () => shown?.first() },
   { title: "last page", key: "End", file: true, run: () => shown?.last() },
   { title: "back", key: "Alt+ArrowLeft", file: true, run: () => shown?.back() },
@@ -464,7 +462,10 @@ addEventListener("copy", (e) => {
 });
 
 // While dragging, a layer under the words catches the pointer so the selection does not jump around.
-addEventListener("mousedown", (e) => (e.target as Element).closest(".text")?.classList.add("selecting"));
+addEventListener("mousedown", (e) => {
+  if (e.defaultPrevented) return; // the page was grabbed instead
+  (e.target as Element).closest(".text")?.classList.add("selecting");
+});
 addEventListener("mouseup", () => {
   for (const layer of document.querySelectorAll(".text.selecting")) layer.classList.remove("selecting");
 });

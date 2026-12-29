@@ -260,13 +260,10 @@ export function openSearch(onFind: (query: string) => void, onStep: (by: number)
   return (text: string) => (count.textContent = text);
 }
 
-export function openPageBox(current: number, total: number, onPage: (page: number) => void, onClose: () => void) {
+export function openPageBox(total: number, onPage: (page: number) => void, onClose: () => void) {
   const { el, input } = box(onClose);
   el.classList.add("goto");
   input.inputMode = "numeric";
-  const count = document.createElement("span");
-  count.textContent = `${current} / ${total}`;
-  el.append(count);
   input.addEventListener("keydown", (e) => {
     if (e.code !== "Enter" && e.code !== "NumpadEnter") return;
     const page = Number(input.value.trim());

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inQuad, type Line, type Quad, quadsBetween, textBetween, words } from "./text";
+import { inQuad, type Line, onText, type Quad, quadsBetween, textBetween, words } from "./text";
 
 const line = (text: string): Line => ({
   text,
@@ -22,6 +22,34 @@ describe("words", () => {
 
   it("counts chars outside the BMP as one quad", () => {
     expect(words(line("𝑥 y"))[1]).toEqual({ text: "y", start: 3, quad: [2, 0, 3, 0, 2, 10] });
+  });
+});
+
+describe("onText", () => {
+  it("covers a line from its first to its last character, spaces between words included", () => {
+    const lines = [line(" ab  c  ")];
+    expect(onText(1.5, 5, lines)).toBe(true);
+    expect(onText(4, 5, lines)).toBe(true); // between the words
+    expect(onText(0.5, 5, lines)).toBe(false); // before the first character
+    expect(onText(7, 5, lines)).toBe(false); // after the last one
+    expect(onText(1.5, 11, lines)).toBe(false);
+  });
+
+  it("follows a rotated line", () => {
+    // Read downwards: x 10 to 0 is the height of the line.
+    const down: Line = { text: "a b", quads: [0, 1, 2].map((i): Quad => [10, i, 10, i + 1, 0, i]) };
+    expect(onText(5, 1.5, [down])).toBe(true);
+    expect(onText(5, 3.5, [down])).toBe(false);
+    expect(onText(11, 1.5, [down])).toBe(false);
+    // At 45 degrees: the corner of the bounding box is not on the line.
+    const slanted: Line = { text: "ab", quads: [[0, 0, 5, 5, -1, 1], [5, 5, 10, 10, 4, 6]] };
+    expect(onText(4.5, 5.5, [slanted])).toBe(true);
+    expect(onText(9, 1, [slanted])).toBe(false);
+  });
+
+  it("finds nothing on a page without text", () => {
+    expect(onText(1, 1, [])).toBe(false);
+    expect(onText(1, 5, [line("   ")])).toBe(false);
   });
 });
 

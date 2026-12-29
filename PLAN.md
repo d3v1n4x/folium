@@ -391,7 +391,7 @@ with a file argument, also cancelled and then quit).
 - After a restart the window sometimes opens behind another app (2 of 7 automated runs). Relaunching while the old window
   is still there, also with `AllowSetForegroundWindow`, was no clear improvement.
 
-## Slice 16: grab the page, plain Ctrl+G. State: todo
+## Slice 16: grab the page, plain Ctrl+G. State: verified
 Depends on: 15.
 **Build:** SPEC "Reading and navigation", the grab and Ctrl+G points.
 - Remove `pan` and the Shift+Left/Right commands.
@@ -408,4 +408,9 @@ Depends on: 15.
 **Done:** test for what counts as text (also between words and on a rotated line); all tests and the build pass; seen
 in the real app over CDP: drag in all four directions when zoomed, on a rotated page, Ctrl+drag over text, plain
 selection, click on a link and on a highlight.
+**Notes:**
+- `onText` (`pdf/text.ts`) decides what a press does, from the page model and not the DOM, so margins, the space
+  between lines and scanned pages always grab.
+- A grab prevents the default of its `mousedown`: `main.ts` relies on that to leave the text layer alone.
+- The wheel ending a grab also cancels its click, since the page moved under the pointer.
 **User test:** zoom in, drag the page around, select text, Ctrl+drag over text, Ctrl+G.

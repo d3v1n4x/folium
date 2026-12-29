@@ -5,7 +5,7 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
 **Status:** complete. Build the portable exe with `npm run tauri build -- --no-bundle`.
 
 ## Features
-- PDF with continuous scroll, EPUB always as two pages
+- PDF with continuous scroll, the page grabbed and dragged with the mouse; EPUB always as two pages
 - No toolbar, menu or tab bar: Shift Shift command palette, keyboard navigation
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB)
 - Editable table of contents and bookmarks, written into the file

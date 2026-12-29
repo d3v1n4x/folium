@@ -7,7 +7,7 @@ import { openEditor, openNote } from "../palette";
 import { Search } from "../search";
 import type { Place, Viewer } from "../viewer";
 import { GAP, type Layout, layout, rotated, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
-import { inQuad, type Line, type Position, type Quad, quadsBetween, textBetween, words } from "./text";
+import { inQuad, type Line, onText, type Position, type Quad, quadsBetween, textBetween, words } from "./text";
 
 interface Opened { id: number; pages: [number, number][] }
 interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
@@ -42,6 +42,8 @@ interface PageView {
 const NEIGHBOURS = 2;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 8;
+/** Pixels a press may move and still be a click. */
+const DRAG = 4;
 const measure = document.createElement("canvas").getContext("2d")!;
 
 /** A box over one quad of a page shown at `scale`. */
@@ -78,6 +80,13 @@ export class PdfView implements Viewer {
   private busy = false;
   private closed = false;
   private frame = 0;
+  /** The last mouse event over the view, to update the cursor when Ctrl goes down or up. */
+  private pointer?: MouseEvent;
+  /** The last press moved the page, so the click that follows it does nothing. */
+  private dragged = false;
+  /** Ends the drag under way. */
+  private release = () => {};
+  private mounted = new AbortController();
   private search?: Search<Match>;
   private readonly resize = new ResizeObserver(() => this.relayout());
 
@@ -100,15 +109,19 @@ export class PdfView implements Viewer {
     this.el.addEventListener("mousemove", (e) => {
       const link = e.buttons === 0 ? this.linkAt(e) : undefined;
       this.el.classList.toggle("on-link", link !== undefined);
+      this.pointer = e;
+      this.showGrab(e.ctrlKey);
       showAddress(link?.url);
       showPreview(e.buttons === 0 ? this.markAt(e)?.mark.note : undefined, e.clientX, e.clientY);
     });
     this.el.addEventListener("mouseleave", () => {
+      this.pointer = undefined;
       showAddress();
       hidePreview();
     });
+    this.el.addEventListener("mousedown", (e) => this.press(e));
     this.el.addEventListener("click", (e) => {
-      if (!getSelection()!.isCollapsed) return;
+      if (this.dragged || !getSelection()!.isCollapsed) return;
       const link = this.linkAt(e);
       const hit = this.markAt(e);
       this.select(hit && { page: hit.page, id: hit.mark.id });
@@ -133,6 +146,12 @@ export class PdfView implements Viewer {
     parent.append(this.el, this.counter);
     this.relayout();
     this.resize.observe(this.el);
+    this.mounted = new AbortController();
+    for (const type of ["keydown", "keyup"] as const) {
+      addEventListener(type, (e) => {
+        if (e.key === "Control") this.showGrab(e.ctrlKey);
+      }, { capture: true, signal: this.mounted.signal });
+    }
     this.el.focus();
   }
 
@@ -141,6 +160,9 @@ export class PdfView implements Viewer {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.resize.disconnect();
+    this.release();
+    this.mounted.abort();
+    this.pointer = undefined;
     this.el.remove();
     this.counter.remove();
     showAddress();
@@ -401,9 +423,50 @@ export class PdfView implements Viewer {
     this.x = this.el.scrollLeft / this.layout!.width;
   }
 
-  /** Scrolls sideways when the page is wider than the window. */
-  pan(step: number) {
-    this.el.scrollLeft += step * this.el.clientWidth * 0.1;
+  private overText(e: MouseEvent) {
+    const at = this.pointAt(e);
+    return !!at && onText(at.x, at.y, this.texts.get(at.n) ?? []);
+  }
+
+  /** Shows whether a press here selects text or grabs the page. */
+  private showGrab(ctrl: boolean) {
+    if (!this.pointer || this.pointer.buttons !== 0) return;
+    this.el.classList.toggle("on-text", !ctrl && this.overText(this.pointer));
+  }
+
+  /** Grabs the page, unless the press is on text (without Ctrl) or on a scrollbar. */
+  private press(e: MouseEvent) {
+    this.release();
+    this.dragged = false;
+    const frame = this.el.getBoundingClientRect();
+    const inside = e.clientX - frame.left < this.el.clientWidth && e.clientY - frame.top < this.el.clientHeight;
+    if (e.button !== 0 || !inside || (!e.ctrlKey && this.overText(e))) return;
+    e.preventDefault(); // no text selection; the focus has to be moved by hand then
+    getSelection()!.removeAllRanges();
+    this.el.focus();
+    const { scrollLeft, scrollTop } = this.el;
+    const drag = new AbortController();
+    const { signal } = drag;
+    this.release = () => {
+      drag.abort();
+      this.el.classList.remove("grabbing");
+    };
+    // On the window, so that the drag goes on outside the view.
+    addEventListener("mousemove", (m) => {
+      if (!(m.buttons & 1)) return this.release(); // released where we could not see it
+      const [x, y] = [m.clientX - e.clientX, m.clientY - e.clientY];
+      if (!this.dragged && Math.hypot(x, y) < DRAG) return;
+      this.dragged = true;
+      this.el.classList.add("grabbing");
+      // Always from the start point, so that rounding does not add up.
+      this.el.scrollTo(scrollLeft - x, scrollTop - y);
+    }, { signal });
+    addEventListener("mouseup", () => this.release(), { signal });
+    addEventListener("blur", () => this.release(), { signal });
+    addEventListener("wheel", () => {
+      this.dragged = true; // the page moved under the pointer
+      this.release();
+    }, { signal, capture: true, passive: true });
   }
 
   /** Turns every page a quarter, clockwise for a positive step; only the view changes. */

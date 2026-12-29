@@ -55,6 +55,21 @@ export function inQuad(x: number, y: number, [ulx, uly, urx, ury, llx, lly]: Qua
   return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
 }
 
+/** Whether a point is on a line of text: between its first and last character, spaces between words included. */
+export function onText(x: number, y: number, lines: Line[]): boolean {
+  if (!lines.length) return false;
+  const end = { page: 0, line: lines.length - 1, offset: lines[lines.length - 1].text.length };
+  const quads = quadsBetween(new Map([[0, lines]]), { page: 0, line: 0, offset: 0 }, end).get(0) ?? [];
+  // Measured along the line's own directions: the bounding box of a slanted line is much larger than the line.
+  return quads.some(([ulx, uly, urx, ury, llx, lly]) => {
+    const [ax, ay, bx, by] = [urx - ulx, ury - uly, llx - ulx, lly - uly];
+    const area = ax * by - ay * bx;
+    const along = ((x - ulx) * by - (y - uly) * bx) / area;
+    const down = ((y - uly) * ax - (x - ulx) * ay) / area;
+    return along >= 0 && along <= 1 && down >= 0 && down <= 1;
+  });
+}
+
 /** Text between two positions, one row per line, NFC. */
 export function textBetween(pages: Map<number, Line[]>, from: Position, to: Position): string {
   const out: string[] = [];
