@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (slices 14 to 16, then one user test).
+**Testing mode: full run** (all slices are done).
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -274,7 +274,7 @@ loaded memory, exe size; record here and fix obvious outliers.
 - The built exe is copied to `release/folium.exe` (not committed).
 **User test:** daily-use pass over every SPEC section with the release exe.
 
-## Slice 10: feedback on slice 8, calm snow. State: fix in slice 14
+## Slice 10: feedback on slice 8, calm snow. State: done
 Depends on: 8.
 **Build:** SPEC "Weather effects", the Snow, Wind and "arrive gradually" points. Remove piling, sweeping, snowballs and
 all mouse press/click interception (delete `effects/pile.ts` and its test, and forwarding that only served them). Keep
@@ -292,7 +292,7 @@ fill the screen at once; `npm test`, `npm run build`, `cargo test` pass; seen wo
 - Single instance goes by the app identifier: with the user's folium open, `npm run tauri dev -- --config <json with
   another identifier>` runs a separate instance.
 
-## Slice 11: rain and the effect command. State: fix in slices 14 and 15
+## Slice 11: rain and the effect command. State: done
 Depends on: 10.
 **Build:** the rest of SPEC "Weather effects": rain (same engine as snow), the `effect` command and its box with the
 slide switch, removal of the flake button and `snow` command. Store on/off and the chosen effect in settings (the old
@@ -339,7 +339,7 @@ close, reopen; restore down gives the earlier size).
 - Out of reach means no grabbable part of the title bar is on a work area; the window is then centred on the primary
   screen.
 
-## Slice 14: feedback on slices 10 and 11, finer snow and a real shower. State: verified
+## Slice 14: feedback on slices 10 and 11, finer snow and a real shower. State: done
 Depends on: 11.
 **Build:** SPEC "Weather effects", the Snow and Rain points.
 - Snow (`effects/snowflake.ts`): flakes were too big (14 to 32 px) and heavy. Make them about 6 to 14 px, hairline
@@ -362,7 +362,7 @@ looked at, zoomed in, and look right.
   `widthPerSecond` sets the density.
 - All raindrops share one gradient: creating one per drop cost several times the main-thread time.
 
-## Slice 15: command search feedback. State: verified
+## Slice 15: command search feedback. State: done
 Depends on: 14.
 **Build:** SPEC "Command search" and the first point of "Weather effects".
 - `openPalette`: no list while the box is empty.
@@ -391,7 +391,7 @@ with a file argument, also cancelled and then quit).
 - After a restart the window sometimes opens behind another app (2 of 7 automated runs). Relaunching while the old window
   is still there, also with `AllowSetForegroundWindow`, was no clear improvement.
 
-## Slice 16: grab the page, plain Ctrl+G. State: verified
+## Slice 16: grab the page, plain Ctrl+G. State: done
 Depends on: 15.
 **Build:** SPEC "Reading and navigation", the grab and Ctrl+G points.
 - Remove `pan` and the Shift+Left/Right commands.
