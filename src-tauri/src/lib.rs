@@ -10,14 +10,14 @@ use std::{
     path::Path,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
 };
 
 use db::{Db, Highlight, Place, Session};
 use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
-use tauri::{Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent, http};
+use tauri::{Emitter, Manager, State, WebviewWindowBuilder, WindowEvent, http};
 
 #[derive(Serialize)]
 struct Opened {
@@ -232,16 +232,6 @@ fn launched_files(pending: State<launch::Pending>) -> Vec<String> {
     pending.take()
 }
 
-/// Whether the app starts again once it has exited.
-#[derive(Default)]
-struct Relaunch(AtomicBool);
-
-/// Asked for just before the window closes for good, when nothing can cancel it any more.
-#[tauri::command]
-fn relaunch(wanted: State<Relaunch>) {
-    wanted.0.store(true, Ordering::Relaxed);
-}
-
 #[tauri::command]
 fn close_pdf(pdfs: State<'_, PdfThread>, id: u32) {
     pdfs.run(move |docs| {
@@ -294,7 +284,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pdfs)
         .manage(pending)
-        .manage(Relaunch::default())
         .register_asynchronous_uri_scheme_protocol("page", move |_ctx, request, responder| {
             let Some((id, page, scale)) = request.uri().query().and_then(parse_query) else {
                 return responder.respond(reply(400, Vec::new()));
@@ -310,7 +299,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_pdf,
             launched_files,
-            relaunch,
             page_text,
             page_links,
             page_marks,
@@ -359,17 +347,6 @@ pub fn run() {
             });
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|app, event| {
-            if matches!(event, RunEvent::Exit) && app.state::<Relaunch>().0.load(Ordering::Relaxed) {
-                // Otherwise the new process would take this one for a running folium and give way to it.
-                tauri_plugin_single_instance::destroy(app);
-                // Not `app.restart()`: it repeats the arguments, which would open their files again.
-                let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
-                if let Err(e) = started {
-                    eprintln!("not restarted: {e}");
-                }
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
 }

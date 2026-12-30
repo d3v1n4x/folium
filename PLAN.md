@@ -424,7 +424,7 @@ selection, click on a link and on a highlight.
 Slices 17 to 23 run in this order, one at a time: nearly all of them change `src/main.ts`. Each is one task for one
 subagent. Notes of older slices about the palette, the weather, Ctrl+G and old keys describe history, not the target.
 
-## Slice 17: baseline, remove the weather, readable selection. State: todo
+## Slice 17: baseline, remove the weather, readable selection. State: verified
 Depends on: nothing. Files: `src/effects/`, `src/main.ts`, `src/styles.css`, `src-tauri/src/db.rs`, `src-tauri/src/lib.rs`.
 **Build:**
 - First measure the current release-profile build and record it here: time to the first drawn page (app start with a
@@ -439,6 +439,39 @@ Depends on: nothing. Files: `src/effects/`, `src/main.ts`, `src/styles.css`, `sr
 
 **Done:** all tests and the build pass; an old database with weather settings still loads (test); seen in the real app:
 selected text readable in the note editor, a shown note and the search input, and PDF text selection unchanged.
+**Notes:**
+- **Baseline** (commit a97f9cd, before any change; i7-1370P, 32 GB, files already in the Windows cache; medians, range in
+  brackets):
+
+  | What | Median |
+  |---|---|
+  | App start to the first page (5 tabs restored, `large.pdf` active on page 251) | 1460 ms (1223-1585, 14 runs) |
+  | Open `large.pdf` | 381 ms (365-428, 7 runs) |
+  | Open `book.epub` | 606 ms (574-767, 7 runs) |
+  | Switch to a loaded PDF, from a PDF | 128 ms to `medium-1`, 141 ms to `large` (112-163, 7 runs each) |
+  | Switch to a loaded PDF from the EPUB / to the EPUB | 130 ms (129-131) / 64 ms (52-66), 7 runs each |
+  | First switch to a tab not loaded yet (one run only) | `medium-1.pdf` 130 ms, `book.epub` 586 ms |
+  | Private memory, only `large.pdf` loaded | 660 MB (655-663, 5 runs) |
+  | Private memory, all five tabs loaded | 938 MB (888-1034, 5 runs) |
+
+  Of a 923 MB run: `folium.exe` 609, GPU process 134, WebView2 main 82, renderer 71, the rest 27.
+- **Files**, generated with a fixed random seed: `large.pdf` (500 A4 pages, 359 MB) and `medium-1..3.pdf` (100 pages,
+  72 MB each), every page 33 lines of text and a 640x400 RGB Flate image with 5 bits of noise; `book.epub` (60 chapters
+  of 80 paragraphs of 90 words, one such image as BMP each, 44 MB).
+- **Method:** release build with `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` (it then honours `FOLIUM_DATA_DIR`) and
+  its own identifier; a new data folder per launch, copied from one with the session above and a 1400x1000 window. A
+  script on CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`: the debugging port and
+  `--disable-backgrounding-occluded-windows`) injects a watcher as soon as the page target exists. The end is the first
+  paint (a message posted from `requestAnimationFrame`) after: for a PDF, the `.page` at the middle, a third down the
+  window, is a new element whose canvas has a size; for an EPUB, the paginator's `relocate` event (captured on the
+  window). The start is: the process launch; the answer to Ctrl+O, given by a patched `window.fetch` for
+  `plugin:dialog|open` instead of the Windows dialog; the keyup of Ctrl after Ctrl+Tab. The first run of each series is
+  dropped, with 1.2 to 1.5 s of rest between actions. Memory is the sum of `PrivatePageCount` (WMI) over the process and
+  all its descendants, 10 s after the last action.
+- A slice that keeps the old view on screen during a switch must keep the watcher's rule of a *new* page element.
+- Selected text outside `.text` now has the browser's own colours. Left in `theme` and `switch tab` still goes back
+  to the search, until slice 18.
+
 **User test:** select text while writing a note.
 
 ## Slice 18: new keys, plain-text help, no palette. State: todo

@@ -7,7 +7,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Command } from "./commands";
 import { rain } from "./effects/rain";
-import { createWeather } from "./effects/weather";
 import { EpubView } from "./epub/view";
 import { Chord, CLOSE_ALL, keyId } from "./keymap";
 import {
@@ -23,28 +22,21 @@ import type { Place, Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
 interface Tab extends Saved { view?: Viewer; loading?: Promise<Viewer> }
-interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number; weather: boolean; raindrops: boolean }
+interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
 
 /** Indexes are what the session stores. */
 const THEMES = [null, "dark", "light"] as const;
 const THEME_NAMES = ["auto", "dark", "light"];
-const EFFECT_NAMES = ["off", "rain", "snow"];
 
 const tabs = new Tabs<Tab, Saved>();
 let invert = false;
 let theme = 0;
-/** The snow or rain effect over an open file: on or off, and which of the two. */
-let weatherOn = false;
-let raindrops = false;
 /** Nothing is saved before the stored session has been read. */
 let restored = false;
 let shown: Viewer | null = null;
 let stopRain: (() => void) | null = null;
 let minimized = false;
 let saveTimer = 0;
-
-const weather = createWeather(document.body);
-addEventListener("mousemove", weather.move, true);
 
 const placeOf = (tab: Tab) => tab.view?.place() ?? tab.place;
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
@@ -110,32 +102,13 @@ function save() {
   clearTimeout(saveTimer);
   if (!restored) return Promise.resolve();
   const files = { tabs: tabs.items.map(saved), active: tabs.active };
-  const session: Session = { ...files, invert, theme, weather: weatherOn, raindrops };
+  const session: Session = { ...files, invert, theme };
   return invoke("save_session", { session }).catch((error) => toast(String(error)));
 }
 
 function saveSoon() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(save, 300);
-}
-
-/** The weather falls only over an open file; it rests while the window is minimized. */
-function updateWeather() {
-  const state = !weatherOn || !tabs.current ? "off" : minimized ? "paused" : "on";
-  weather.set(state, raindrops ? "rain" : "snow");
-}
-
-function chooseEffect() {
-  const items = EFFECT_NAMES.map((label, i) => ({
-    label,
-    run: () => {
-      weatherOn = i > 0;
-      if (weatherOn) raindrops = i === 1;
-      updateWeather();
-      saveSoon();
-    },
-  }));
-  openChoice(items, !weatherOn ? 0 : raindrops ? 1 : 2, focusContent, backToSearch);
 }
 
 /** The rain runs only while nothing is open and the window can be seen. */
@@ -157,7 +130,6 @@ async function show() {
   }
   updateTitle();
   updateRain();
-  updateWeather();
   if (!tab) return;
   try {
     tab.loading ??= openView(tab.path);
@@ -388,9 +360,7 @@ const commands: Command[] = [
   { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, pdf: true, run: () => pdf()?.rotate(1) },
   { title: "invert", key: "KeyI", run: () => (setInvert(!invert), saveSoon()) },
   { title: "theme", run: chooseTheme },
-  { title: "effect", run: chooseEffect },
   { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
-  { title: "restart", run: restart },
   { title: "switch tab", key: "Ctrl+Tab", file: true, run: switcher, pick: chooseTab },
   { title: "previous page", key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
   { title: "next page", key: "ArrowRight", file: true, run: () => shown?.turn(1) },
@@ -487,8 +457,6 @@ async function restore() {
     tabs.active = session.active;
     setInvert(session.invert);
     setTheme(session.theme);
-    weatherOn = session.weather;
-    raindrops = session.raindrops;
     if (missing.length) toast(`Missing, not restored: ${missing.map(fileName).join(", ")}`);
   } catch (error) {
     toast(String(error));
@@ -501,7 +469,6 @@ async function restore() {
 void getCurrentWindow().onResized(async () => {
   minimized = await getCurrentWindow().isMinimized();
   updateRain();
-  updateWeather();
 });
 
 // The rain keeps a faded trail in the old colours, so start it again when the theme changes.
@@ -512,20 +479,12 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
 });
 
 let closing = false;
-/** The close under way is to start the app again. */
-let restarting = false;
-function restart() {
-  restarting = true;
-  void getCurrentWindow().close();
-}
 void getCurrentWindow().onCloseRequested(async (event) => {
   if (closing) return event.preventDefault();
   closing = true;
-  if (await settleAll()) {
-    await save();
-    if (restarting) await invoke("relaunch");
-  } else event.preventDefault();
-  closing = restarting = false;
+  if (await settleAll()) await save();
+  else event.preventDefault();
+  closing = false;
 });
 
 // Files from Windows are opened one batch at a time, after the stored session is back.
