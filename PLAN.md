@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (all slices, 0 to 23, are done).
+**Testing mode: full run.** Slices 0 to 23 are done; next are 24 to 35 ("Feedback round after slice 23").
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -14,12 +14,14 @@ Requirements: `SPEC.md`. This file: architecture, slices and their state.
 6. If the same thing fails twice: record what was tried under the slice, stop and ask.
 7. After the last slice: deliver the final build.
 
-In full run: one fresh subagent per slice, verify with a successful test run (earlier tests included), set
+In full run: one fresh subagent per task (a slice is one task unless it lists more), verify with a successful test run (earlier tests included), set
 `verified`, commit, move on. States: `todo`, `verified`, `done`, `blocked`, `fix in slice N`. A slice that fails the same
 way twice is `blocked`: record what was tried, set its unfinished changes aside on a branch, go on with slices that do not
 depend on it. The user tests after the last slice. The main session only coordinates: subagents read, code and test, and
 report just the status, the test command with its result line, and what later slices need (recorded here under the slice).
-`README.md` changes in the same slice as the behaviour. Test saving on copies.
+Tasks run in parallel only when their dependencies are done and they write no common file; slices running in parallel each
+get their own branch and git worktree, and are merged and tested one at a time.
+`README.md` and the help change in the same slice as the behaviour. Test saving on copies.
 
 Chat with the user in casual Vietnamese. When revising something they already read, show only the change.
 
@@ -37,15 +39,20 @@ Chat with the user in casual Vietnamese. When revising something they already re
   - Patch `paginator.js` to force two columns: it otherwise drops to one in portrait (`@container (orientation: portrait)`)
     and in narrow containers (`divisor` line). Record the patch.
   - CSP must block scripts from books (`script-src 'self'`); its iframe sandbox does not.
-- **Storage:** SQLite in `%APPDATA%\folium`: session, per-file last position, settings (invert, theme), EPUB highlights.
-  Session and settings save automatically; only document changes wait for Ctrl+S.
+- **Text files** (from slice 29): CodeMirror 6 (MIT), loaded only when a text file is opened. Its document is the truth; the
+  formatted views are drawn from it and change only the part being edited.
+- **Several tabs on a file** (from slice 25): a tab is the saved file plus its own changes. `src/merge.ts` compares and merges,
+  the same way for every kind of file.
+- **Storage:** SQLite in `%APPDATA%\folium`: session, per-file last position, settings (invert, theme, popup places), EPUB
+  highlights, unsaved changes of sleeping tabs. Session and settings save automatically; only document changes wait for
+  Ctrl+S.
 - **Matrix rain** (nothing open): canvas + `requestAnimationFrame`, fully stopped when off, hidden or minimized.
 - **Keys:** one keymap module; letter shortcuts match `event.code` (Vietnamese IME such as Unikey must not break them).
   Disable WebView2 browser accelerator keys and built-in zoom.
 - **Commands:** one command registry (`commands.ts`) used by both the keymap and the help.
 
 Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `panel`,
-`search`, `effects`),
+`search`, `effects`, `merge`, `text`),
 `src-tauri/src/` (`pdf`, `epub`, `db`, `files`, `launch`, `window`), `vendor/`, `fixtures/` (small PDF/EPUB files with Vietnamese text).
 
 ## Verification for every slice
@@ -646,3 +653,205 @@ scrolling, selection across pages, search, saving in both formats.
   the baseline under the same rule too, so not only its measurement was stricter.
 
 **User test:** start the app, open a big PDF and a big EPUB.
+
+---
+
+# Feedback round after slice 23
+Text files, a changed tab list, draggable popups, unsaved changes per tab with conflicts, passwords. Notes of older slices
+about the Ctrl+Tab switcher, the Ctrl grab, tabs sharing one document and saving before sleep describe history, not the
+target. Order: 24, 25, 26, 27, 28, 29, then 30, 31 and 32 in any order or in parallel, 33, 34, 35.
+
+## Slice 24: tab list, draggable popups, no Ctrl grab. State: todo
+Depends on: nothing. Files: `src/palette.ts`, `src/panel.ts`, `src/main.ts`, `src/commands.ts`, `src/pdf/view.ts`, `src/styles.css`,
+`src-tauri/src/db.rs`, `src-tauri/src/lib.rs`.
+**Build:** SPEC "Popups"; "Open files and session", the Ctrl+Tab point; "Reading and navigation", the grab point.
+- Every popup goes through `frame()`: dragging and the remembered place belong there and nowhere else. Give each kind a name
+  and store its place in `settings` (as `window_*` is).
+- A press on text that can be selected, a row, an input or a scrollbar does not drag: the bookmark panel reorders rows by
+  dragging. The border must be easier to hit than it looks. Keep a popup inside the window on open and on resize too.
+- A drag must neither close the popup nor take the focus from it, also when the button is released outside.
+- `openSwitcher` goes; the list is an `openChoice` starting on row 0, and Ctrl+Tab closes it.
+- `press` and `showGrab` in `src/pdf/view.ts` no longer look at Ctrl; remove its key listeners and the `Ctrl+drag` help line.
+
+**Done:** tests for clamping, what starts a drag and the stored place; all tests and the build pass; seen in the real app: every
+popup dragged, reopened, and reopened after a restart; reordering bookmarks and selecting note text still work; Ctrl+drag on
+text selects; Ctrl+click on a link and a note still works.
+**User test:** Ctrl+Tab, release, walk, Enter; drag the search box and a note, reopen them.
+
+## Slice 25: merge core and conflict window. State: todo
+Depends on: 24. Files: `src/merge.ts`, `src/conflicts.ts`, their tests, `src/styles.css`.
+**Build:** SPEC "The same file in several tabs", without connecting it to a file format yet.
+- `merge.ts` is pure logic. A tab's changes are a set of items, each with a key, the value it had when the tab first changed it
+  and its value now (either may be "does not exist"). Given what another save wrote, it returns what the tab takes over and
+  which items conflict. An item conflicts when the saved value is neither the old nor the tab's own value.
+- After a merge the tab shows the new file with its own changes on top. A conflict is only remembered; a later save by another
+  tab may change its incoming side or remove it.
+- Highlights are matched by identity, new ones also by exactly the same passage. The bookmark tree is compared per entry: name,
+  place (parent and the entry before it), existence; an entry whose neighbour is gone keeps its parent and nearest order.
+- The conflict window takes a list of conflicts (local, incoming, optional caption, whether the result can be typed) and
+  resolves to the results, or null on Esc. It is a `frame()` that keeps itself (`modal()`), wider than the others.
+- Applying results: the result becomes the tab's change for that item; equal to incoming means no change is left.
+
+**Done:** tests for every kind of conflict and non-conflict in SPEC, repeated merges, tree merges (moved, deleted and added
+around each other) and every key of the window, including changing an accepted conflict; all tests and the build pass; window
+looked at in the real app with made-up conflicts, dark and light.
+**User test:** with slice 26.
+
+## Slice 26: PDF changes per tab. State: todo
+Depends on: 25. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/pdf/outline.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/db.rs`,
+`src/pdf/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/tabs.ts`.
+**Build:** SPEC "The same file in several tabs", "Saving" and the sleep points, for PDF.
+- `load_pdf` gives each tab its own `Pdf`; tabs on one file share the bytes through an `Arc`, not the document. `open_pdf` must
+  still take over what `load_ahead` prepared.
+- Highlights and bookmarks are identified by object number. Saving does not renumber (no garbage collection option); check it for
+  incremental and full saves. New objects of one tab can have the numbers of another tab's: after a save by another tab, reload
+  from the new bytes and apply the tab's own changes again, then refresh marks, selection and drawn pages.
+- `main.ts` saves in this order: resolve conflicts if any, write, tell the other tabs on the path. Edits made during a save are
+  kept (`edits`). `mark`, `settle`, `settleAll` and `closeTab` work per tab. Several tabs settled at once can conflict with each
+  other: the window then comes up for the later one.
+- Sleep, for PDF: a `drafts` table (one row per tab) with the tab's changes, each with its old value. Free the tab only after the
+  row is written; if that fails the tab stays awake. The row goes on save, discard and close. The stored session refers to it, so
+  after a crash the tab comes back asleep with its `*`. Save on a sleeping tab wakes it first.
+- Waking merges the draft with the file as it is now. If another program renumbered the objects, find them by page and place; what
+  is not found is added again as new, never dropped.
+- A tab with a draft never goes because its file cannot be read or is missing, at waking or at startup: it stays asleep and a
+  message says why.
+
+**Done:** Rust and frontend tests for all of the above, including save then reopen; all tests and the build pass; seen in the real
+app: two and three tabs, no conflict and conflict, Esc, discard in one tab only, quit with two conflicting tabs, sleep with a
+locked file, the app killed and started again, the file changed while asleep; memory with one large PDF in two tabs recorded
+here.
+**User test:** one PDF in two tabs: change different highlights, save, look at the other; change the same note in both, save both.
+
+## Slice 27: EPUB changes per tab. State: todo
+Depends on: 26. Files: `src/epub/view.ts`, `src/epub/marks.ts`, `src/epub/toc.ts`, `src/bookmarks.ts`, `src/main.ts`,
+`src-tauri/src/epub.rs`, `src-tauri/src/db.rs`.
+**Build:** the same as slice 26, for EPUB.
+- Split `Shared` in `src/epub/view.ts`: what is saved (hash, written entries, highlights, table of contents) stays shared, the
+  changes belong to the tab. Bookmark entries get an id in memory; a sleeping tab finds them again by target and name.
+- Highlights are only in the database, bookmarks only in the file: one Ctrl+S resolves the conflicts of both before writing either.
+- Now no format saves before sleeping: remove that from `sleepTabs`, with `refused`, `autosave` and `settling` if nothing else
+  needs them, the messages, and the words about it in `CLAUDE.md` and `README.md`.
+
+**Done:** tests as in slice 26; all tests and the build pass; seen in the real app with an EPUB in two tabs, asleep and awake.
+**User test:** as slice 26, with an EPUB; leave a tab with changes for over 5 minutes.
+
+## Slice 28: password-protected PDF. State: todo
+Depends on: 27. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`, `src/pdf/view.ts`, `src/palette.ts`, `src/main.ts`,
+`src/commands.ts`, `src/styles.css`.
+**Build:** SPEC "Password-protected PDF".
+- The `mupdf` crate has `needs_password` and `authenticate`. Every load from bytes authenticates again (after a save, after another
+  tab's save, on waking). Passwords live in Rust memory per file until the app quits, and never reach the database or a log.
+- Save with `Encryption::Keep`; removing and setting (`Encryption::Aes256`, the same user and owner password) need a full, not an
+  incremental, save. MuPDF holds passwords of under 128 bytes of UTF-8: refuse a longer one with a message, never cut it.
+- Having a password is one more item of the tab's changes, so it syncs and conflicts like the others; its result cannot be typed.
+- The draft of a PDF that has a password, in the file or not saved yet, stays in memory.
+- The question waits its turn like the others (`ask`); at startup only the active tab asks. Esc there closes the tab; reopening
+  it asks again. `load_ahead` skips such a file.
+- The lock is an SVG inside `.counter`.
+
+**Done:** tests: open, wrong password, highlight then save then reopen still protected, remove, set (also Vietnamese letters, too
+long), nothing written before a save, no password or note in the database; all tests and the build pass; seen in the real app; a
+file protected by folium opens in Edge with its password.
+**User test:** protect a copy with Ctrl+P and Ctrl+S, open it in another app, remove the password again.
+
+## Slice 29: open and edit text files. State: todo
+Depends on: 28. Files: `src/text/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/keymap.ts`, `src/commands.ts`, `src/styles.css`,
+`src-tauri/src/text.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/launch.rs`, `package.json`.
+**Build:** SPEC "Text files" except Ctrl+H, Ctrl+N and the formatted views; `md`, `json` and `xml` show coloured source for now.
+- `TextView` implements `Viewer`; what only books have (highlights, bookmarks, rotation, page number) becomes optional there. A
+  command that means nothing for the file does nothing.
+- CodeMirror is a dynamic import: opening the app and books must not get slower. No automatic closing of brackets and no completion:
+  they get in the way of Unikey.
+- While typing, bare keys, arrows and Home/End belong to the editor and folium's Ctrl keys still work. `main.ts` blocks Ctrl+A
+  today: allow it here.
+- `Place`: reuse `page` and `part` for the first visible line, `zoom` for the text size.
+- Reading detects UTF-8 with or without BOM and UTF-16 with BOM; anything else is refused. Line endings are kept; in a file that
+  mixes them, untouched lines keep theirs. Writing reuses `check_writable`, `write_beside` and `replace` of `files.rs`.
+- The draft of a text tab: the saved text it started from, the text now, and the undo history.
+- Tabs on one text file have their own changes, but until slice 33 a save by one makes the save of another ask about overwriting.
+- Links: http and https, Ctrl+click only. Prepare one place where slices 31 and 32 plug in their view by file type.
+
+**Done:** tests: open then save unchanged is byte for byte the same (UTF-8, BOM, UTF-16, CRLF, mixed), refused encodings, launch
+with the new types, typing state against the keymap, drafts with undo; all tests and the build pass; seen in the real app
+incl. a 10 MB file; app start and opening a PDF not slower than in slice 23.
+**User test:** open a `txt` and a `json`, type Vietnamese with Unikey, Esc then T, save, undo after sleep.
+
+## Slice 30: new file, find and replace. State: todo
+Depends on: 29. Files: `src/main.ts`, `src/palette.ts`, `src/commands.ts`, `src/tabs.ts`, `src/text/view.ts`, `src/text/replace.ts`.
+**Build:** SPEC "Text files", the Ctrl+N and Ctrl+H points.
+- An unnamed tab is called `untitled` and sleeps with its draft like any other. An empty one closes without a question; a
+  discarded one is not offered by Ctrl+Shift+T.
+- The first save asks for name and type with the Windows dialog, refuses a file open in another tab, and the tab then behaves as
+  if that file had been opened (formatted view included).
+- Replacing finds what Ctrl+F finds. Replace all is one undo step.
+
+**Done:** tests for replacing (also a replacement containing the search text) and for unnamed tabs asleep, after a crash, saved and
+discarded; all tests and the build pass; seen in the real app.
+**User test:** Ctrl+N, type, wait for sleep, come back, save; Ctrl+H.
+
+## Slice 31: formatted Markdown. State: todo
+Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
+**Build:** SPEC "Text files", the `md` point, as CodeMirror decorations over the source.
+- Only the lines being edited show their markup; not typing, none does. For a code block or a table that is the whole block. The
+  text must not jump more than the markup needs when a line changes state.
+- Pictures are read through Rust as `blob:` URLs, relative to the file; the CSP stays as it is, so nothing is fetched from the
+  web. HTML in the file is shown as source, never run.
+- Only what is near the screen is decorated.
+
+**Done:** tests for which markup is hidden where; all tests and the build pass; seen in the real app: each element of SPEC, dark and
+light, typing across lines, a 1 MB file scrolled and typed in smoothly.
+**User test:** open a real `.md`, edit a heading, a list, a table.
+
+## Slice 32: JSON and XML as a tree. State: todo
+Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests, `src/styles.css`.
+**Build:** SPEC "Text files", the `json` / `xml` points.
+- The rows come from CodeMirror's syntax tree of the document, which tolerates errors; only rows near the screen are drawn.
+- The row being edited is a small editor on exactly its part of the source; each change replaces just that part, so a file written
+  on one line stays on one line. Undo and search are those of the whole document; a match inside a folded branch unfolds it.
+- Adding and deleting a row takes care of the commas and follows the layout around it.
+- XML: attributes are rows under their element; an element holding only text shows it in its own row; comments, CDATA,
+  processing instructions and mixed text are rows too.
+- Choose the size from which the file is shown as source by measuring, and record it here.
+
+**Done:** tests: rows for both formats, editing one value changes only its bytes (pretty and one-line files), add and delete at the
+first, middle, last and only place, folded branches, invalid source, undo; all tests and the build pass; seen in the real app.
+**User test:** open a `json` and an `xml`, walk, edit, add and delete rows, break one on purpose.
+
+## Slice 33: text changes per tab. State: todo
+Depends on: 30, 31, 32. Files: `src/text/view.ts`, `src/text/merge.ts`, `src/merge.ts`, `src/main.ts`, `package.json`.
+**Build:** SPEC "The same file in several tabs", for text.
+- Merge by lines with `node-diff3`: saved text the tab started from, the tab's text, new saved text. Take over the rest as one
+  CodeMirror change that keeps cursor, scroll position and undo; undo never takes back another tab's change.
+- A conflict is one block of lines; only the lines that differ are shown, and its result can be typed.
+- Waking up uses the same merge, also for a file changed by another program meanwhile.
+
+**Done:** tests for merges (same, adjacent and distant lines, insertions at one place, deletions, both ends of the file) and undo after
+one; all tests and the build pass; seen in the real app for all four types, with the tree and the formatted view up to date.
+**User test:** one `md` in two tabs: change different paragraphs, then the same line, saving both.
+
+## Slice 34: save as. State: todo
+Depends on: 28, 33. Files: `src/main.ts`, `src/commands.ts`, all `view.ts`, `src-tauri/src/lib.rs`, `src-tauri/src/db.rs`,
+`src-tauri/src/pdf.rs`, `src-tauri/src/epub.rs`.
+**Build:** SPEC "Saving", the Ctrl+Shift+S point.
+- PDF and EPUB keep their type; a text file can take any of the four. Nothing changes until the new file is written; the tab then
+  keeps its place and jump history.
+- Other tabs on the old file get nothing. Conflicts with the old file do not matter and are dropped.
+- `db.rs` looks highlights up by content or path and takes an equal content for a moved book: a copy must not take the highlights
+  away from the original.
+
+**Done:** tests per type: the new file has the changes, the old one is byte for byte the same, an EPUB copy and its original both keep
+their highlights, a protected PDF stays protected, an open file is refused; all tests and the build pass; seen in the real app.
+**User test:** save a PDF and an EPUB with changes under a new name, open both old and new.
+
+## Slice 35: measure, clean up, final build. State: todo
+Depends on: 24 to 34.
+**Build:**
+- Repeat the measurements of slices 17 and 23 with the same files and method, and fix what got worse. Add: opening a 1 MB `md`
+  and `json`, and memory with them.
+- Remove dead code, unused dependencies and unused CSS. Check that the docs match the app.
+- Release build copied to `release/folium.exe` (if it is open, rename the old one to `folium.old.exe` first).
+
+**Done:** all tests and the build pass; numbers recorded here, none of the old ones worse than in slice 23; one pass in the real app over
+the user tests of slices 24 to 34.
+**User test:** the user tests of slices 24 to 34, on the release build.

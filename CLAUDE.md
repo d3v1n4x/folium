@@ -1,7 +1,7 @@
 # folium
 
-Personal Windows PDF/EPUB reader. Local only. Stack: Tauri 2 (Rust + WebView2), native MuPDF, vendored foliate-js,
-vanilla TypeScript + Vite, SQLite.
+Personal Windows PDF/EPUB reader and text editor (txt, md, json, xml). Local only. Stack: Tauri 2 (Rust + WebView2),
+native MuPDF, vendored foliate-js, vanilla TypeScript + Vite, SQLite.
 
 - `SPEC.md`: requirements. Build exactly what it lists.
 - `PLAN.md`: architecture, slices, their state, and how to work. Read it before changing anything.
@@ -20,8 +20,8 @@ Run `npm install` first.
 ## Notes
 - Data lives in `%APPDATA%\folium`. Debug builds use `FOLIUM_DATA_DIR` instead when it is set: use it for automated
   runs so the real session is left alone.
-- Ctrl+S rewrites the book file (PDF, and EPUB after a bookmark change), and so does a tab with unsaved changes when it
-  goes to sleep: test saving on copies.
+- Ctrl+S rewrites the open file (an EPUB only after a bookmark change); until slice 27 is done, so does a tab with unsaved
+  changes when it goes to sleep. Test saving on copies.
 - Rust tests read files in `fixtures/` by name; put them back if a manual test moved or renamed them.
 - Changes to the contents of files in `fixtures/` do not matter: commit them along with the rest, without asking or
   mentioning them.
