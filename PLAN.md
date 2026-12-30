@@ -713,6 +713,8 @@ Depends on: 24. Files: `src/merge.ts`, `src/conflicts.ts`, their tests, `src/sty
 - A tab's own save does not go through `mergeItems`: edits made during it are rebased on what was written.
 - Nothing opens the window yet: slice 26 adds it to `README.md` and the help. Text lines (33) and the password (28) have no merge yet.
 - Agent builds need `LIBCLANG_PATH=C:\Program Files\LLVM\bin`, always the same, or MuPDF is recompiled.
+- Fixed after slice 31: `mergeTree` could drop a bookmark conflict or report a false one. Known limit: with small trees shuffled heavily
+  in both tabs it can still drop one (69 of 300,000 generated cases, nearly all about a place).
 
 **Done:** tests for every kind of conflict and non-conflict in SPEC, repeated merges, tree merges (moved, deleted and added
 around each other) and every key of the window, including changing an accepted conflict; all tests and the build pass; window
@@ -898,7 +900,7 @@ Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 light, typing across lines, a 1 MB file scrolled and typed in smoothly.
 **User test:** open a real `.md`, edit a heading, a list, a table.
 
-## Slice 32: JSON and XML as a tree. State: in progress
+## Slice 32: JSON and XML as a tree. State: verified
 Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests, `src/styles.css`.
 **Build:** SPEC "Text files", the `json` / `xml` points.
 - The rows come from CodeMirror's syntax tree of the document, which tolerates errors; only rows near the screen are drawn.
@@ -908,6 +910,17 @@ Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests,
 - XML: attributes are rows under their element; an element holding only text shows it in its own row; comments, CDATA,
   processing instructions and mixed text are rows too.
 - Choose the size from which the file is shown as source by measuring, and record it here.
+
+**Notes:**
+- The tree is used up to 1,500,000 characters (`LIMIT`) and 200,000 rows (`MAX_ROWS`), in `src/text/tree.ts`. Measured per key: 1 MB 30
+  to 40 ms, 2 MB about 65 ms, 1.5 MB with 745,000 rows about 460 ms. A 1 MB file opens in 0.35 to 0.5 s.
+- The freeze of slice 29 is mostly gone: in a 6 MB one-line file a line break takes 0.1 to 0.2 s, once 5.9 s after scrolling into it.
+- `treeFormat` (a facet) is set in `formats.ts`; `TextView.choose()` switches between tree and source, never while typing except on `saveAs`.
+- The main editor still holds the text, undo and selection, hidden under the tree (`COVER`): scroll and measure with `this.page`, and
+  apply the cover again after `setState`.
+- Changes dispatched to the main editor update the tree (slice 33), but rebuild the small editor of a row being edited, which would
+  interrupt an IME composition.
+- A value over 5,000 characters is cut with `…` until edited; a match in the cut part is not highlighted.
 
 **Done:** tests: rows for both formats, editing one value changes only its bytes (pretty and one-line files), add and delete at the
 first, middle, last and only place, folded branches, invalid source, undo; all tests and the build pass; seen in the real app.
