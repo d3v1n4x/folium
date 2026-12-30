@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,13 @@ pub struct Highlight {
     pub cfi: String,
     pub text: String,
     pub note: String,
+}
+
+/// The top left corner of a popup, in CSS pixels of the window.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Corner {
+    pub x: i32,
+    pub y: i32,
 }
 
 /// FNV-1a, which unlike the standard hasher stays the same from one build to the next.
@@ -230,6 +237,25 @@ impl Db {
         tx.commit()
     }
 
+    /// Where each kind of popup was last left.
+    pub fn popups(&self) -> Result<HashMap<String, Corner>> {
+        self.0
+            .prepare(
+                "SELECT substr(x.key, 7, length(x.key) - 8), x.value, y.value FROM settings x
+                 JOIN settings y ON y.key = substr(x.key, 1, length(x.key) - 1) || 'y' WHERE x.key GLOB 'popup_*_x'",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, Corner { x: r.get(1)?, y: r.get(2)? })))?
+            .collect()
+    }
+
+    pub fn save_popup(&mut self, kind: &str, corner: Corner) -> Result<()> {
+        let tx = self.0.transaction()?;
+        for (side, value) in [("x", corner.x), ("y", corner.y)] {
+            tx.execute("INSERT OR REPLACE INTO settings VALUES (?1, ?2)", params![format!("popup_{kind}_{side}"), value])?;
+        }
+        tx.commit()
+    }
+
     pub fn load(&self) -> Result<Session> {
         let tabs = self
             .0
@@ -286,6 +312,23 @@ mod tests {
         db.save(&Session::default()).unwrap();
         drop(db);
         assert_eq!(Db::open(&file).unwrap().frame().unwrap(), Some(last));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn popup_places_round_trip() {
+        let file = std::env::temp_dir().join("folium-popups-test.db");
+        let _ = std::fs::remove_file(&file);
+        let mut db = Db::open(&file).unwrap();
+        assert!(db.popups().unwrap().is_empty());
+        let (first, last, note) = (Corner { x: 1, y: 2 }, Corner { x: 30, y: 0 }, Corner { x: 5, y: 600 });
+        for (kind, corner) in [("search", first), ("note", note), ("search", last)] {
+            db.save_popup(kind, corner).unwrap();
+        }
+        db.save(&Session::default()).unwrap();
+        drop(db);
+        let stored = Db::open(&file).unwrap().popups().unwrap();
+        assert_eq!(stored, HashMap::from([("search".into(), last), ("note".into(), note)]));
         std::fs::remove_file(file).unwrap();
     }
 

@@ -22,7 +22,7 @@ export async function openBookmarks(view: Viewer, onClose: () => void, stillWant
   let { tree, current } = await view.outline();
   if (!stillWanted()) return;
   const listeners = new AbortController();
-  const el = frame(() => {
+  const el = frame("bookmarks", () => {
     listeners.abort();
     onClose();
   });

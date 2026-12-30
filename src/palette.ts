@@ -2,12 +2,46 @@ import type { Row } from "./annotations";
 import { keyId } from "./keymap";
 
 export interface Item { label: string; hint?: string; run: () => void }
+/** Each kind of popup has a place of its own. */
+export type Kind = "bookmarks" | "editor" | "help" | "highlights" | "note" | "question" | "search" | "tabs" | "theme";
+/** The top left corner of a popup, in window pixels. */
+export interface Corner { x: number; y: number }
+type Corners = Partial<Record<Kind, Corner>>;
+interface Size { width: number; height: number }
 
 /** Every word of the query must occur somewhere in the text, in any case. */
 export function matches(query: string, text: string): boolean {
   const norm = (s: string) => s.normalize("NFC").toLowerCase();
   const haystack = norm(text);
   return norm(query).split(/\s+/).every((word) => haystack.includes(word));
+}
+
+/** The nearest whole pixel to `want` where a popup of this size is wholly inside the window. */
+export function inside(want: Corner, popup: Size, window: Size): Corner {
+  const fit = (at: number, size: number, room: number) => Math.max(0, Math.min(Math.round(at), Math.floor(room - size)));
+  return { x: fit(want.x, popup.width, window.width), y: fit(want.y, popup.height, window.height) };
+}
+
+/** Whether a press on a popup drags it: not on a row, an input, text that can be selected or a scrollbar. */
+export function dragsPopup({ target, clientX: x, clientY: y }: MouseEvent): boolean {
+  const on = target as Element;
+  if (on.closest("li:not(.empty), input, textarea")) return false;
+  if (!on.matches(".box") && (on.scrollHeight > on.clientHeight || on.scrollWidth > on.clientWidth)) {
+    const { left, top } = on.getBoundingClientRect();
+    if (x >= left + on.clientLeft + on.clientWidth || y >= top + on.clientTop + on.clientHeight) return false;
+  }
+  if (getComputedStyle(on).userSelect !== "text") return true;
+  const text = document.createRange();
+  text.selectNodeContents(on);
+  return ![...text.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+}
+
+/** Where each kind of popup was last left; without an entry it opens where the stylesheet puts it. */
+let corners: Corners = {};
+let storeCorner = (_kind: Kind, _corner: Corner) => {};
+export function keepCorners(stored: Corners, store: typeof storeCorner) {
+  corners = { ...stored };
+  storeCorner = store;
 }
 
 let close: (() => void) | null = null;
@@ -20,8 +54,50 @@ export const closeBox = () => close?.();
 /** Resolves once the box waiting for an answer is gone; another waiter may have opened the next one by then. */
 export const answered = () => (held ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve());
 
+/** Keeps a popup inside the window, where its kind was last left, and lets it be dragged. Returns what ends that. */
+function movable(el: HTMLElement, kind: Kind) {
+  const put = () => {
+    for (const side of ["left", "top", "right", "transform"]) el.style.removeProperty(side);
+    const box = el.getBoundingClientRect();
+    const { x, y } = inside(corners[kind] ?? { x: box.left, y: box.top }, box, { width: innerWidth, height: innerHeight });
+    Object.assign(el.style, { left: `${x}px`, top: `${y}px`, right: "auto", transform: "none" });
+    return { x, y };
+  };
+  /** From the pointer to the corner, while dragging. */
+  let grip: Corner | null = null;
+  let moved = false;
+  const drop = () => {
+    if (moved) storeCorner(kind, corners[kind]!);
+    grip = null;
+    moved = false;
+  };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !dragsPopup(e)) return;
+    const { left, top } = el.getBoundingClientRect();
+    grip = { x: left - e.clientX, y: top - e.clientY };
+    el.setPointerCapture(e.pointerId); // the drag goes on over a book page and outside the window
+  });
+  el.addEventListener("mousedown", (e) => grip && e.preventDefault()); // the focus stays where it is
+  el.addEventListener("pointermove", (e) => {
+    if (!grip) return;
+    moved = true;
+    corners[kind] = { x: e.clientX + grip.x, y: e.clientY + grip.y };
+    corners[kind] = put();
+  });
+  el.addEventListener("lostpointercapture", drop);
+  // Its content comes after the box, and may change its size at any time.
+  const size = new ResizeObserver(put);
+  size.observe(el);
+  addEventListener("resize", put);
+  return () => {
+    drop();
+    size.disconnect();
+    removeEventListener("resize", put);
+  };
+}
+
 /** An empty box over the content; a click outside closes it, unless it keeps itself. */
-export function frame(onClose: () => void, keep = false) {
+export function frame(kind: Kind, onClose: () => void, keep = false) {
   closeBox();
   const el = document.createElement("div");
   el.className = "box";
@@ -31,23 +107,25 @@ export function frame(onClose: () => void, keep = false) {
     e.preventDefault(); // the focus stays in the box
     e.stopPropagation();
   };
+  document.body.append(el);
+  const settle = movable(el, kind);
   held = keep;
   close = () => {
     close = null;
     held = false;
     removeEventListener("mousedown", outside, true);
+    settle();
     el.remove();
     onClose();
     for (const resolve of waiting.splice(0)) resolve();
   };
   addEventListener("mousedown", outside, true);
-  document.body.append(el);
   return el;
 }
 
 /** An input over the content; Esc or a click outside closes it. */
-function box(onClose: () => void) {
-  const el = frame(onClose);
+function box(kind: Kind, onClose: () => void) {
+  const el = frame(kind, onClose);
   const input = document.createElement("input");
   input.spellcheck = false;
   el.append(input);
@@ -98,36 +176,9 @@ function list(parent: HTMLElement) {
   };
 }
 
-/** A menu driven while Ctrl is held: Tab or Up/Down moves, releasing Ctrl runs the selection, Esc cancels. */
-export function openSwitcher(items: Item[], onClose: () => void) {
-  const listeners = new AbortController();
-  const el = frame(() => {
-    listeners.abort();
-    onClose();
-  });
-  const rows = list(el);
-  rows.show(items, 1); // the previously used one
-  // Takes the keyboard out of a book page, which would otherwise swallow the keys.
-  el.tabIndex = -1;
-  el.focus();
-  const options = { capture: true, signal: listeners.signal };
-  addEventListener("keydown", (e) => {
-    if (e.key === "Control" || e.key === "Shift") return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (e.code === "Tab" || e.code === "ArrowDown") rows.move(1);
-    else if (e.code === "ArrowUp") rows.move(-1);
-    else if (e.code === "Escape") closeBox();
-  }, options);
-  addEventListener("keyup", (e) => {
-    if (e.key === "Control") rows.enter();
-  }, options);
-  addEventListener("blur", closeBox, { signal: listeners.signal });
-}
-
 /** Plain text to read, filtered by what is typed; Esc or Ctrl+/ closes it. */
 export function openHelp(lines: string[], onClose: () => void) {
-  const { el, input } = box(onClose);
+  const { el, input } = box("help", onClose);
   const text = document.createElement("pre");
   el.append(text);
   const filter = () => (text.textContent = lines.filter((line) => matches(input.value, line)).join("\n"));
@@ -145,16 +196,16 @@ export function openHelp(lines: string[], onClose: () => void) {
   filter();
 }
 
-/** A short list to pick from, starting on the current value. */
-export function openChoice(items: Item[], current: number, onClose: () => void, question?: string) {
-  const el = frame(onClose, question !== undefined);
+/** A short list to pick from, starting on the current value. The list of tabs also closes with the keys that open it. */
+export function openChoice(kind: Kind, items: Item[], current: number, onClose: () => void, question?: string) {
+  const el = frame(kind, onClose, question !== undefined);
   if (question !== undefined) {
     const title = document.createElement("p");
     title.textContent = question;
     el.append(title);
-    // A view that gets on screen meanwhile takes the focus.
-    el.addEventListener("focusout", () => queueMicrotask(() => el.isConnected && el.focus()));
   }
+  // A view that gets on screen meanwhile takes the focus.
+  el.addEventListener("focusout", () => queueMicrotask(() => el.isConnected && el.focus()));
   const rows = list(el);
   rows.show(items, current);
   el.tabIndex = -1;
@@ -165,6 +216,7 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
     else if (e.code === "ArrowUp") rows.move(-1);
     else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
     else if (e.code === "Escape") closeBox();
+    else if (kind === "tabs" && keyId(e) === "Ctrl+Tab" && !e.repeat) closeBox();
   });
   el.focus();
 }
@@ -175,7 +227,7 @@ const SHOWN = 5;
 
 /** The highlights, walked with Up/Down; Enter or a click jumps, D deletes, Esc closes. */
 export function openList(rows: Row[], onClose: () => void) {
-  const el = frame(onClose);
+  const el = frame("highlights", onClose);
   el.classList.add("marks");
   el.style.setProperty("--row", `${ROW}px`);
   const view = document.createElement("div");
@@ -239,13 +291,13 @@ export async function ask(question: string, choices: string[], onClose: () => vo
     let chosen: number | null = null;
     const items = choices.map((label, i) => ({ label, run: () => (chosen = i) }));
     // The box closes before the chosen item runs.
-    openChoice(items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), question);
+    openChoice("question", items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), question);
   });
 }
 
 /** Ctrl+Enter confirms, Enter is a new line, Esc cancels. */
 export function openEditor(text: string, onDone: (text: string) => void, onClose: () => void) {
-  const el = frame(onClose, true);
+  const el = frame("editor", onClose, true);
   const area = document.createElement("textarea");
   area.spellcheck = false;
   area.rows = 8;
@@ -267,20 +319,22 @@ export function openEditor(text: string, onDone: (text: string) => void, onClose
 
 /** A whole note; Esc or a click outside closes it. */
 export function openNote(text: string, onClose: () => void) {
-  const el = frame(onClose);
+  const el = frame("note", onClose);
   el.classList.add("note");
-  el.textContent = text;
-  el.tabIndex = -1;
+  const body = document.createElement("div");
+  body.textContent = text;
+  body.tabIndex = -1; // scrolled with the keyboard
+  el.append(body);
   el.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.code === "Escape") closeBox();
   });
-  el.focus();
+  body.focus();
 }
 
 /** Enter searches, then Enter / Shift+Enter walk the matches. Returns where to write "current / total". */
 export function openSearch(onFind: (query: string) => void, onStep: (by: number) => void, onClose: () => void) {
-  const { el, input } = box(onClose);
+  const { el, input } = box("search", onClose);
   el.classList.add("find");
   const count = document.createElement("span");
   el.append(count);

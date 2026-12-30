@@ -20,7 +20,7 @@ it("lists every command in the help, then the mouse actions", () => {
   expect(lines).toContainEqual(expect.stringMatching(/^Alt\+Left +back$/));
   expect(lines).toContainEqual(expect.stringMatching(/^Ctrl\+\/ +help$/));
   expect(lines.slice(COMMANDS.length).map((line) => line.split(/ {2,}/)[0]))
-    .toEqual(["Ctrl+wheel", "Drag", "Ctrl+drag", "Ctrl+click"]);
+    .toEqual(["Ctrl+wheel", "Drag", "Ctrl+click"]);
 });
 
 it("finds a command by its exact keys", () => {

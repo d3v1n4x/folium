@@ -93,8 +93,6 @@ export class PdfView implements Viewer {
   private frame = 0;
   /** Reports that what is visible is drawn. */
   private drawn = () => {};
-  /** The last mouse event over the view, to update the cursor when Ctrl goes down or up. */
-  private pointer?: MouseEvent;
   /** The last press moved the page, so the click that follows it does nothing. */
   private dragged = false;
   /** Ends the drag under way. */
@@ -128,13 +126,12 @@ export class PdfView implements Viewer {
     this.el.addEventListener("mousemove", (e) => {
       const link = e.buttons === 0 ? this.linkAt(e) : undefined;
       this.el.classList.toggle("on-link", link !== undefined);
-      this.pointer = e;
-      this.showGrab(e.ctrlKey);
+      // Whether a press here selects text or grabs the page.
+      if (e.buttons === 0) this.el.classList.toggle("on-text", this.overText(e));
       showAddress(link?.url);
       showPreview(e.buttons === 0 ? this.markAt(e)?.mark.note : undefined, e.clientX, e.clientY);
     });
     this.el.addEventListener("mouseleave", () => {
-      this.pointer = undefined;
       showAddress();
       hidePreview();
     });
@@ -169,11 +166,6 @@ export class PdfView implements Viewer {
     this.update(); // no frame is waited for
     this.resize.observe(this.el);
     this.mounted = new AbortController();
-    for (const type of ["keydown", "keyup"] as const) {
-      addEventListener(type, (e) => {
-        if (e.key === "Control") this.showGrab(e.ctrlKey);
-      }, { capture: true, signal: this.mounted.signal });
-    }
     // Also a press that would not move the focus, such as on a scrollbar.
     addEventListener("mousedown", (e) => {
       if (this.typing && e.target !== this.number) this.el.focus();
@@ -190,7 +182,6 @@ export class PdfView implements Viewer {
     this.release();
     this.mounted.abort();
     this.typing = false;
-    this.pointer = undefined;
     this.layer.remove();
     showAddress();
     hidePreview();
@@ -507,19 +498,13 @@ export class PdfView implements Viewer {
     return !!at && onText(at.x, at.y, this.texts.get(at.n) ?? []);
   }
 
-  /** Shows whether a press here selects text or grabs the page. */
-  private showGrab(ctrl: boolean) {
-    if (!this.pointer || this.pointer.buttons !== 0) return;
-    this.el.classList.toggle("on-text", !ctrl && this.overText(this.pointer));
-  }
-
-  /** Grabs the page, unless the press is on text (without Ctrl) or on a scrollbar. */
+  /** Grabs the page, unless the press is on text or on a scrollbar. */
   private press(e: MouseEvent) {
     this.release();
     this.dragged = false;
     const frame = this.el.getBoundingClientRect();
     const inside = e.clientX - frame.left < this.el.clientWidth && e.clientY - frame.top < this.el.clientHeight;
-    if (e.button !== 0 || !inside || (!e.ctrlKey && this.overText(e))) return;
+    if (e.button !== 0 || !inside || this.overText(e)) return;
     e.preventDefault(); // no text selection; the focus has to be moved by hand then
     getSelection()!.removeAllRanges();
     this.el.focus();

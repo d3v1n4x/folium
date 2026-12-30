@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-use db::{Db, Highlight, Place, Session};
+use db::{Corner, Db, Highlight, Place, Session};
 use epub::Book;
 use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
@@ -248,6 +248,7 @@ async fn page_links(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Ve
 struct Restored {
     session: Session,
     missing: Vec<String>,
+    popups: HashMap<String, Corner>,
 }
 
 fn with_db<T>(db: &Mutex<Db>, job: impl FnOnce(&mut Db) -> rusqlite::Result<T>) -> Result<T, String> {
@@ -257,14 +258,19 @@ fn with_db<T>(db: &Mutex<Db>, job: impl FnOnce(&mut Db) -> rusqlite::Result<T>) 
 
 #[tauri::command]
 fn load_session(db: State<Mutex<Db>>) -> Result<Restored, String> {
-    let mut session = with_db(&db, |db| db.load())?;
+    let (mut session, popups) = with_db(&db, |db| Ok((db.load()?, db.popups()?)))?;
     let missing = session.drop_missing(|path| Path::new(path).exists());
-    Ok(Restored { session, missing })
+    Ok(Restored { session, missing, popups })
 }
 
 #[tauri::command]
 fn save_session(db: State<Mutex<Db>>, session: Session) -> Result<(), String> {
     with_db(&db, |db| db.save(&session))
+}
+
+#[tauri::command]
+fn save_popup(db: State<Mutex<Db>>, kind: String, corner: Corner) -> Result<(), String> {
+    with_db(&db, |db| db.save_popup(&kind, corner))
 }
 
 #[tauri::command]
@@ -385,6 +391,7 @@ pub fn run() {
             close_pdf,
             load_session,
             save_session,
+            save_popup,
             file_place,
             remember_place,
             open_link,

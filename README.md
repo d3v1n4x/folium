@@ -13,6 +13,7 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB), with a list to jump from or
   delete in
 - Editable table of contents and bookmarks, written into the file
+- Popups can be dragged out of the way and open again where they were left
 - Search, dark/light theme following Windows, Matrix rain when nothing is open
 
 See [SPEC.md](SPEC.md) for the requirements and [PLAN.md](PLAN.md) for progress.

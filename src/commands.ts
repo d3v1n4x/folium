@@ -43,7 +43,6 @@ export type Title = (typeof COMMANDS)[number]["title"];
 const MOUSE = [
   ["Ctrl+wheel", "zoom (text size in an EPUB)"],
   ["Drag", "grab the page, or select text (PDF)"],
-  ["Ctrl+drag", "grab the page on text too (PDF)"],
   ["Ctrl+click", "open an external link, or show a whole note"],
 ];
 

@@ -1,10 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { helpLines } from "./commands";
-import { answered, ask, closeBox, matches, openChoice, openHelp, openList } from "./palette";
+import {
+  answered, ask, closeBox, dragsPopup, inside, keepCorners, matches, openChoice, openEditor, openHelp, openList, openNote,
+  openSearch,
+} from "./palette";
 
+/** What a ResizeObserver would call. */
+let resized = () => {};
 beforeAll(() => {
-  Element.prototype.scrollIntoView = () => {}; // jsdom has none
+  // jsdom has none of these
+  Element.prototype.scrollIntoView = () => {};
+  Element.prototype.setPointerCapture = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) {
+      resized = callback;
+    }
+    observe() {}
+    disconnect() {}
+  });
 });
 afterEach(() => closeBox());
 
@@ -54,7 +68,7 @@ it("closes the help with Esc or a new press of Ctrl+/", () => {
 
 it("picks from a list, starting on the current value, where Left does nothing", () => {
   const picked = vi.fn();
-  openChoice(["auto", "dark"].map((label) => ({ label, run: () => picked(label) })), 1, () => {});
+  openChoice("theme", ["auto", "dark"].map((label) => ({ label, run: () => picked(label) })), 1, () => {});
   press("ArrowLeft");
   expect(rows()).toEqual(["auto", "dark"]);
   press("Enter");
@@ -154,4 +168,119 @@ it("deletes with D, keeping the cursor in place, and closes after the last one",
   expect(log.removed).toEqual([1, 2, 0]);
   expect(log.closed).toHaveBeenCalledOnce();
   expect(document.querySelector(".box")).toBeNull();
+});
+
+it("closes the list of tabs with a new press of Ctrl+Tab, and no other list", () => {
+  const item = { label: "a.pdf", run: () => {} };
+  openChoice("tabs", [item], 0, () => {});
+  press("Tab", { ctrlKey: true, repeat: true }); // still held from opening it
+  dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+  expect(rows()).toEqual(["a.pdf"]);
+  press("Tab", { ctrlKey: true });
+  expect(document.querySelector(".box")).toBeNull();
+  openChoice("theme", [item], 0, () => {});
+  press("Tab", { ctrlKey: true });
+  expect(rows()).toEqual(["a.pdf"]);
+});
+
+it("keeps a popup wholly inside the window", () => {
+  const popup = { width: 300, height: 100.5 };
+  const place = (x: number, y: number, window = { width: 800, height: 600 }) => inside({ x, y }, popup, window);
+  expect(place(20.4, 30)).toEqual({ x: 20, y: 30 });
+  expect(place(-5, -900)).toEqual({ x: 0, y: 0 });
+  expect(place(700, 550)).toEqual({ x: 500, y: 499 });
+  expect(place(700, 550, { width: 200, height: 90 })).toEqual({ x: 0, y: 0 });
+});
+
+const box = () => document.querySelector<HTMLElement>(".box")!;
+const rect = (left: number, top: number, width: number, height: number) => new DOMRect(left, top, width, height);
+/** Gives an element a scrolled content, with a scrollbar 10 pixels wide at the right. */
+function scrolled(el: Element) {
+  el.getBoundingClientRect = () => rect(0, 0, 100, 50);
+  for (const [name, value] of Object.entries({ clientWidth: 90, clientHeight: 50, scrollHeight: 200 })) {
+    Object.defineProperty(el, name, { value });
+  }
+}
+
+it("is dragged by the border and empty spots, not by rows, inputs, selectable text or scrollbars", () => {
+  const starts = (target: Element, clientX = 5, clientY = 5) =>
+    dragsPopup({ target, clientX, clientY } as unknown as MouseEvent);
+  openChoice("theme", [{ label: "auto", run: () => {} }], 0, () => {});
+  expect(starts(box())).toBe(true);
+  expect(starts(document.querySelector(".box li span")!)).toBe(false);
+  void ask("Save?", ["Save"], () => {});
+  expect(starts(document.querySelector(".box p")!)).toBe(true);
+  closeBox();
+  openSearch(() => {}, () => {}, () => {});
+  expect(starts(input())).toBe(false);
+  expect(starts(document.querySelector(".box span")!)).toBe(true);
+  openHelp(["a"], () => {});
+  scrolled(help());
+  expect(starts(help())).toBe(true);
+  expect(starts(help(), 95)).toBe(false);
+  openEditor("", () => {}, () => {});
+  expect(starts(document.querySelector(".box textarea")!)).toBe(false);
+  closeBox();
+
+  openNote("a note", () => {});
+  const note = document.querySelector<HTMLElement>(".box.note div")!;
+  const style = vi.spyOn(window, "getComputedStyle").mockReturnValue({ userSelect: "text" } as CSSStyleDeclaration);
+  Range.prototype.getClientRects = () => [rect(10, 10, 50, 15)] as unknown as DOMRectList;
+  expect(starts(note, 20, 20)).toBe(false);
+  expect(starts(note, 80, 20)).toBe(true); // right of the last word
+  expect(starts(note, 5, 5)).toBe(true);
+  style.mockRestore();
+});
+
+it("opens where its kind was last left, and stores a place only after a drag", () => {
+  const stored = vi.fn();
+  keepCorners({ search: { x: 40, y: 50 }, note: { x: 9999, y: 10 } }, stored);
+  const size = (width: number, height: number) => {
+    box().getBoundingClientRect = () => rect(parseFloat(box().style.left) || 0, parseFloat(box().style.top) || 0, width, height);
+    resized();
+  };
+  const at = () => [box().style.left, box().style.top];
+  const mouse = (type: string, clientX: number, clientY: number) => {
+    const e = new MouseEvent(type, { clientX, clientY, bubbles: true, cancelable: true });
+    box().dispatchEvent(e);
+    return e;
+  };
+  const search = () => {
+    openSearch(() => {}, () => {}, () => {});
+    size(300, 40);
+  };
+  search();
+  expect(at()).toEqual(["40px", "50px"]);
+  mouse("pointerdown", 45, 55);
+  expect(mouse("mousedown", 45, 55).defaultPrevented).toBe(true);
+  mouse("lostpointercapture", 45, 55);
+  expect(stored).not.toHaveBeenCalled();
+  mouse("pointerdown", 45, 55);
+  mouse("pointermove", 145, 255);
+  expect(stored).not.toHaveBeenCalled();
+  mouse("pointermove", 105, -20);
+  mouse("lostpointercapture", 105, -20);
+  mouse("pointermove", 300, 300);
+  expect(stored.mock.calls).toEqual([["search", { x: 100, y: 0 }]]);
+  expect(at()).toEqual(["100px", "0px"]);
+  expect(document.activeElement).toBe(input());
+  closeBox();
+
+  openNote("a note", () => {});
+  size(200, 100);
+  expect(at()).toEqual([`${innerWidth - 200}px`, "10px"]);
+  const width = innerWidth;
+  innerWidth = 500;
+  dispatchEvent(new Event("resize"));
+  expect(at()).toEqual(["300px", "10px"]);
+  innerWidth = width;
+  dispatchEvent(new Event("resize"));
+  expect(at()).toEqual([`${width - 200}px`, "10px"]);
+
+  search();
+  expect(at()).toEqual(["100px", "0px"]);
+  mouse("pointerdown", 105, 5);
+  mouse("pointermove", 125, 5);
+  closeBox(); // while still held
+  expect(stored.mock.lastCall).toEqual(["search", { x: 120, y: 0 }]);
 });

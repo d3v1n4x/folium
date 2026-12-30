@@ -9,7 +9,7 @@ import { commandFor, helpLines, type Title } from "./commands";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import {
-  answered, ask, closeBox, modal, openChoice, openHelp, openList, openSearch, openSwitcher,
+  answered, ask, closeBox, type Corner, keepCorners, type Kind, modal, openChoice, openHelp, openList, openSearch,
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
@@ -27,6 +27,7 @@ interface Tab extends Saved {
   left?: number;
 }
 interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
+interface Restored { session: Session; missing: string[]; popups: Partial<Record<Kind, Corner>> }
 
 /** Indexes are what the session stores. */
 const THEMES = [null, "dark", "light"] as const;
@@ -393,9 +394,12 @@ function switcher() {
   const items = tabs.byRecency().map((tab) => ({
     label: titles[tabs.items.indexOf(tab)] + mark(tab),
     hint: tab.path.slice(0, -fileName(tab.path).length - 1),
-    run: () => activate(tabs.items.indexOf(tab)),
+    run: () => {
+      const i = tabs.items.indexOf(tab);
+      if (i >= 0) void activate(i); // it is gone when its file could not be opened meanwhile
+    },
   }));
-  openSwitcher(items, focusContent);
+  openChoice("tabs", items, 0, focusContent);
 }
 
 function setInvert(on: boolean) {
@@ -405,7 +409,7 @@ function setInvert(on: boolean) {
 
 function chooseTheme() {
   const items = THEME_NAMES.map((label, i) => ({ label, run: () => (setTheme(i), saveSoon()) }));
-  openChoice(items, theme, focusContent);
+  openChoice("theme", items, theme, focusContent);
 }
 
 /** Applies to the title bar and, through prefers-color-scheme, to the page. */
@@ -459,7 +463,7 @@ addEventListener("keydown", (e) => {
   const command = commandFor(e);
   if (command) {
     e.preventDefault(); // also keeps an N from being typed into the note editor it opens
-    if (command.title === "help" && e.repeat) return; // still held from closing it
+    if ((command.title === "help" || command.title === "switch tab") && e.repeat) return; // still held from closing it
     closeBox();
     const available = (!command.file || tabs.items.length > 0) && !(command.pdf && isEpub(tabs.current!.path));
     if (available) actions[command.title]();
@@ -500,7 +504,9 @@ watchPixelRatio();
 
 async function restore() {
   try {
-    const { session, missing } = await invoke<{ session: Session; missing: string[] }>("load_session");
+    const { session, missing, popups } = await invoke<Restored>("load_session");
+    keepCorners(popups, (kind, corner) =>
+      void invoke("save_popup", { kind, corner }).catch((error) => toast(String(error))));
     for (const tab of session.tabs) tabs.insert(tab);
     tabs.active = session.active;
     setInvert(session.invert);

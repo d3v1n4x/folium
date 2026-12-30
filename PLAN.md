@@ -661,7 +661,7 @@ Text files, a changed tab list, draggable popups, unsaved changes per tab with c
 about the Ctrl+Tab switcher, the Ctrl grab, tabs sharing one document and saving before sleep describe history, not the
 target. Order: 24, 25, 26, 27, 28, 29, then 30, 31 and 32 in any order or in parallel, 33, 34, 35.
 
-## Slice 24: tab list, draggable popups, no Ctrl grab. State: todo
+## Slice 24: tab list, draggable popups, no Ctrl grab. State: verified
 Depends on: nothing. Files: `src/palette.ts`, `src/panel.ts`, `src/main.ts`, `src/commands.ts`, `src/pdf/view.ts`, `src/styles.css`,
 `src-tauri/src/db.rs`, `src-tauri/src/lib.rs`.
 **Build:** SPEC "Popups"; "Open files and session", the Ctrl+Tab point; "Reading and navigation", the grab point.
@@ -672,6 +672,14 @@ Depends on: nothing. Files: `src/palette.ts`, `src/panel.ts`, `src/main.ts`, `sr
 - A drag must neither close the popup nor take the focus from it, also when the button is released outside.
 - `openSwitcher` goes; the list is an `openChoice` starting on row 0, and Ctrl+Tab closes it.
 - `press` and `showGrab` in `src/pdf/view.ts` no longer look at Ctrl; remove its key listeners and the `Ctrl+drag` help line.
+
+**Notes:**
+- New popup: `frame(kind, onClose, keep?)` in `src/palette.ts`, its name added to `Kind`; dragging, clamping and the place come with it.
+  `openChoice` takes the kind first.
+- `dragsPopup` decides what starts a drag: a new kind of control (an editable element, say) must be excluded there.
+- `.box` is a flex column at most as tall as the window. What scrolls must be a child: `overflow` on the box cuts off the grab strip.
+- Places are `popup_<kind>_x` / `_y` in `settings`, in CSS pixels.
+- jsdom tests that open a popup stub `ResizeObserver` and `setPointerCapture` (`src/palette.test.ts`).
 
 **Done:** tests for clamping, what starts a drag and the stored place; all tests and the build pass; seen in the real app: every
 popup dragged, reopened, and reopened after a restart; reordering bookmarks and selecting note text still work; Ctrl+drag on
