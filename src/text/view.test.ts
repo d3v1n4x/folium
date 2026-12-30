@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: async (command: string, args: u
 beforeAll(() => {
   // jsdom has none of these
   Object.defineProperty(document, "fonts", { value: { load: async () => [], ready: Promise.resolve() } });
+  Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
 });
@@ -160,14 +161,19 @@ it("wakes up with its unsaved changes and the undo history", async () => {
   expect(disk["a.txt"]).toBe("một\r\nhai\nba\r\n");
 });
 
-it("wakes up over a file that was changed meanwhile, and asks when saving", async () => {
+it("wakes up with what the file got meanwhile, and its conflicts", async () => {
   let view = await open();
   type(view, "x");
   const changes = await view.draft();
-  disk["a.txt"] = "theirs";
+  disk["a.txt"] = "một\r\nhai\nba\r\nbốn\r\n";
   view = await open("a.txt", changes);
-  expect([textOf(view)[0], view.dirty]).toEqual(["x", true]);
-  await expect(view.save(false)).rejects.toBe("changed");
+  expect([textOf(view), view.dirty, await view.conflicts()]).toEqual(["xmột\nhai\nba\nbốn\n", true, []]);
+  await view.save(false);
+  expect(disk["a.txt"]).toBe("xmột\r\nhai\nba\r\nbốn\r\n");
+  disk["a.txt"] = "theirs\r\nhai\nba\r\n!\r\n";
+  view = await open("a.txt", changes);
+  expect(textOf(view)).toBe("xmột\nhai\nba\n!\n");
+  expect(await view.conflicts()).toEqual([{ local: "xmột", incoming: "theirs", caption: undefined, typed: "text" }]);
   // The same change was saved by another tab.
   disk["a.txt"] = "xmột\r\nhai\nba\r\n";
   expect((await open("a.txt", changes)).dirty).toBe(false);
@@ -221,4 +227,103 @@ it("searches like in the other files", async () => {
   view.find("doc", (text) => (status = text));
   await vi.waitFor(() => expect(status).toBe("0 / 0"));
   view.endFind();
+});
+
+/** Another tab puts this text into the file, which the first one takes over. */
+async function saveElsewhere(view: TextView, path: string, change: (text: string) => string) {
+  const other = await TextView.open(path, (message) => expect.unreachable(message));
+  const text = textOf(other);
+  editorOf(other).dispatch({ changes: { from: 0, to: text.length, insert: change(text) } });
+  await other.save(false);
+  await view.takeOver(other);
+  other.close();
+}
+
+it("takes over what another tab saved, typing or not, and undoes only its own changes", async () => {
+  const dirty = vi.spyOn(TextView, "onDirty");
+  const view = await open();
+  view.type();
+  type(view, "x");
+  dirty.mockClear();
+  await saveElsewhere(view, "a.txt", (text) => text.replace("ba", "ba\nbốn"));
+  expect([textOf(view), view.dirty, view.writing]).toEqual(["xmột\nhai\nba\nbốn\n", true, true]);
+  press("KeyZ", CTRL);
+  press("KeyZ", CTRL);
+  expect([textOf(view), view.dirty]).toEqual(["một\nhai\nba\nbốn\n", false]);
+  // Its own change becomes that of the file.
+  press("KeyY", CTRL);
+  await saveElsewhere(view, "a.txt", (text) => `x${text}`);
+  expect([view.dirty, await view.conflicts()]).toEqual([false, []]);
+});
+
+it("follows a place noted before other lines came above it", async () => {
+  disk["a.txt"] = "một\nhai\nba\nbốn";
+  const view = await open();
+  const place = { ...view.place(), page: 2, part: 0.5 };
+  await saveElsewhere(view, "a.txt", (text) => `0\n00\n${text}`);
+  await saveElsewhere(view, "a.txt", (text) => text.replace("0\n", ""));
+  expect(view.follow(place)).toEqual({ ...place, page: 3 });
+  expect(view.follow(place)).toEqual(place);
+
+  type(view, "x");
+  const changes = await view.draft();
+  await saveElsewhere(view, "a.txt", (text) => text.replace("hai", "hai\n!"));
+  view.close();
+  expect((await open("a.txt", changes)).follow({ ...place, page: 4, part: 0 })).toEqual({ ...place, page: 5, part: 0 });
+});
+
+it("wakes up with the same branches folded after other rows came above them", async () => {
+  disk["a.json"] = '{\n  "a": 1,\n  "b": {\n    "c": 2\n  },\n  "d": 3\n}\n';
+  let view = await open("a.json");
+  view["tree"]!.folds = [textOf(view).indexOf('"b"')];
+  type(view, "4", textOf(view).indexOf("3"));
+  const [changes, { history }] = [await view.draft(), view];
+  await saveElsewhere(view, "a.json", (text) => text.replace("{", '{\n  "n": null,'));
+  view.close();
+  view = await open("a.json", changes);
+  view.history = history;
+  expect(view["tree"]!.folds).toEqual([textOf(view).indexOf('"b"')]);
+});
+
+it("is not left with a place behind the end when the text gets shorter off screen", async () => {
+  disk["a.json"] = JSON.stringify(Array.from({ length: 50 }, (_, i) => i), null, 1);
+  for (const path of ["a.txt", "a.json"]) {
+    disk["a.txt"] = "x\n".repeat(50);
+    const view = await open(path);
+    view["goto"](textOf(view).length);
+    view.unmount();
+    await saveElsewhere(view, path, () => "[1]");
+    expect([textOf(view), view.place().page]).toEqual(["[1]", 0]);
+  }
+});
+
+it("searches again in what it took over", async () => {
+  const view = await open();
+  let status = "";
+  view.find("a", (text) => (status = text));
+  await vi.waitFor(() => expect(status).toBe("1 / 2"));
+  await saveElsewhere(view, "a.txt", (text) => `a a\n${text}`);
+  await vi.waitFor(() => expect(status).toMatch(/ 4$/));
+  view.endFind();
+  await saveElsewhere(view, "a.txt", (text) => `a a\n${text}`);
+  expect(status).toMatch(/ 4$/);
+});
+
+it("keeps the formatted views up to date", async () => {
+  disk["a.md"] = "một\n\nhai\n";
+  const md = await open("a.md");
+  await saveElsewhere(md, "a.md", (text) => `# đầu\n\n${text}`);
+  expect(editorOf(md).contentDOM.querySelector(".tok-heading")?.textContent).toBe("đầu");
+
+  disk["a.json"] = '{\n  "a": 1,\n  "b": {\n    "c": 2\n  },\n  "d": 3\n}\n';
+  const json = await open("a.json");
+  const rows = () => json["tree"]!.rows.map(({ from, head }) => textOf(json).slice(from, head));
+  editorOf(json).dispatch({ selection: { anchor: textOf(json).indexOf('"d"') } });
+  json.type();
+  type(json, "4", textOf(json).indexOf("3"));
+  await saveElsewhere(json, "a.json", (text) => text.replace('"a": 1', '"a": 1,\n  "n": null'));
+  expect(rows()).toEqual(["{", '"a": 1', '"n": null', '"b": {', '"c": 2', '"d": 43'].map((row) => expect.stringContaining(row)));
+  expect([json.writing, json.dirty]).toEqual([true, true]);
+  const { state } = editorOf(json);
+  expect(state.doc.lineAt(state.selection.main.head).text).toContain('"d": 43');
 });

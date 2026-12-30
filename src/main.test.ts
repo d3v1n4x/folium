@@ -8,7 +8,7 @@ const until = (check: () => void) => vi.waitFor(check, 10_000);
 /** What outlives the app: the files and the database. */
 let disk: Record<string, string>;
 let drafts: Map<number, string>;
-let session: { tabs: { path: string; draft?: number | null }[]; active: number; invert: boolean; theme: number };
+let session: { tabs: { path: string; place: { page: number }; draft?: number | null }[]; active: number; invert: boolean; theme: number };
 /** What the Windows dialog for saving answers, and the title of the window. */
 let chosen: (string | null)[];
 let title: string;
@@ -225,4 +225,88 @@ it("is saved when it is closed, or stays when no name is given", async () => {
   await asked("Save changes to untitled?");
   press("Enter");
   expect([await gone, disk["C:\\b.txt"], paths()]).toEqual([true, "một", ["C:\\b.txt"]]);
+});
+
+/** Opens a file that is open already in one more tab. */
+async function openAgain(path: string) {
+  const name = path.split("\\").pop();
+  const opened = app.openPath(path);
+  await asked(`${name} is already open`);
+  press("ArrowDown");
+  press("Enter");
+  await opened;
+}
+/** Goes to the tab used before this one. */
+function switchBack() {
+  press("Tab", { ctrlKey: true });
+  press("ArrowDown");
+  press("Enter");
+}
+/** Once the tab is drawn with this text, and the one before it gone. */
+const drawn = (name: string, text: string) => until(() =>
+  expect([title, document.querySelectorAll(".view").length, content()?.textContent]).toEqual([name, 1, text]));
+const sides = () => [...document.querySelectorAll(".box.conflicts li")].map((row) => row.textContent);
+
+it("gives another tab on a text file what it saves, and settles conflicts in the window", async () => {
+  disk["C:\\a.txt"] = "1\n2\n3\n4\n5";
+  await app.openPath("C:\\a.txt");
+  await openAgain("C:\\a.txt");
+  await drawn("a.txt (2)", "12345");
+  await type("1\n2\n3\n4\nmine");
+  switchBack();
+  await drawn("a.txt (1)", "12345");
+  await type("first\n2\n3\n4\n5");
+  ctrl("S");
+  await titled("a.txt (1)");
+  switchBack();
+  await drawn("a.txt (2)*", "first234mine");
+  ctrl("S");
+  await titled("a.txt (2)");
+  expect(disk["C:\\a.txt"]).toBe("first\n2\n3\n4\nmine");
+
+  // Now the same line.
+  await type("first\n2\n3\n4\nagain");
+  switchBack();
+  await drawn("a.txt (1)", "first234mine");
+  await type("first\n2\n3\n4\nother");
+  ctrl("S");
+  await titled("a.txt (1)");
+  switchBack();
+  await drawn("a.txt (2)*", "first234again");
+  ctrl("S");
+  await until(() => expect(sides()).toEqual(["againagainother"]));
+  press("Escape");
+  await until(() => expect(document.querySelector(".box")).toBeNull());
+  expect([title, content()?.textContent, disk["C:\\a.txt"]]).toEqual(["a.txt (2)*", "first234again", "first\n2\n3\n4\nother"]);
+  ctrl("S");
+  await until(() => expect(sides()).toHaveLength(1));
+  press("ArrowRight");
+  press("Enter");
+  ctrl("S");
+  await titled("a.txt (2)");
+  expect(content()?.textContent).toBe("first234other");
+});
+
+it("wakes up with what another tab saved, also after a crash, where it was read", async () => {
+  disk["C:\\a.txt"] = "1\n2\n3\n4\n5";
+  await app.openPath("C:\\a.txt");
+  await openAgain("C:\\a.txt");
+  await drawn("a.txt (2)", "12345");
+  await type("1\n2\n3\n4\nmine");
+  switchBack();
+  await drawn("a.txt (1)", "12345");
+  app.sleepAfter(1);
+  await until(() => expect(session.tabs.map((tab) => tab.draft != null)).toEqual([false, true]));
+  await type("0\n1\n2\n3\n4\n5");
+  ctrl("S");
+  await titled("a.txt (1)");
+  session.tabs[1].place.page = 2;
+  await start();
+  await titled("a.txt (1)");
+  switchBack();
+  await drawn("a.txt (2)*", "01234mine");
+  await until(() => expect(session.tabs[1].place.page).toBe(3));
+  ctrl("S");
+  await titled("a.txt (2)");
+  expect([disk["C:\\a.txt"], drafts.size]).toEqual(["0\n1\n2\n3\n4\nmine", 0]);
 });

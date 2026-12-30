@@ -2,15 +2,16 @@ import {
   history, indentLess, insertNewlineKeepIndent, insertTab, redo, selectAll, standardKeymap, undo,
 } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
-import { Compartment, type Extension } from "@codemirror/state";
+import { type ChangeDesc, ChangeSet, Compartment, type Extension, type Text, type TransactionSpec } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { invoke } from "@tauri-apps/api/core";
 import { showAddress } from "../address";
 import { History } from "../history";
 import { keyId } from "../keymap";
+import type { Result } from "../merge";
 import { finder, Search } from "../search";
-import type { Editable, Place } from "../viewer";
+import type { Editable, Place, Viewer } from "../viewer";
 import { TextDocument, type Undo } from "./document";
 import { keepEndings } from "./endings";
 import { formatOf } from "./formats";
@@ -47,6 +48,16 @@ const KEYS = keymap.of([
   ...standardKeymap,
 ]);
 
+/** A place of the reader as a position in the text, and back. */
+function positionOf(doc: Text, { page, part }: Place) {
+  const line = doc.line(Math.min(page + 1, doc.lines));
+  return line.from + Math.round(part * line.length);
+}
+function placeAt(doc: Text, at: number) {
+  const line = doc.lineAt(at);
+  return { page: line.number - 1, part: (at - line.from) / (line.length || 1) };
+}
+
 /** One text file, scrolled like a page until typing starts. A place in it is a position in the text. */
 export class TextView implements Editable {
   /** Called after a file got or lost unsaved changes. */
@@ -70,9 +81,13 @@ export class TextView implements Editable {
   /** The first visible row, by where it starts, and whether it may be another one by now. */
   private top = 0;
   private moved = false;
+  /** What was taken over since `follow`, and the text before that. */
+  private taken?: { doc: Text; changes: ChangeDesc };
   private search?: Search<Match>;
   /** Over once every match is found. */
   private searched?: Promise<void>;
+  /** Searches again. */
+  private repeat = () => {};
 
   private constructor(format: Extension, private readonly onError: (message: string) => void) {
     this.extensions = [
@@ -138,10 +153,11 @@ export class TextView implements Editable {
     // The font first: rows of another width would move the place.
     const [format] = await Promise.all([formatOf(path), document.fonts.load("13px 'JetBrains Mono'", "aāạ")]);
     const view = new TextView(format, onError);
-    const { doc, state } = await TextDocument.open(path, view.extensions, draft);
+    const { doc, state, taken } = await TextDocument.open(path, view.extensions, draft);
     view.doc = doc;
     view.editor.setState(state);
-    view.dirty = doc.dirty(state);
+    if (taken) view.take(taken);
+    view.dirty = doc.dirty(view.editor.state);
     view.choose();
     return view;
   }
@@ -171,11 +187,9 @@ export class TextView implements Editable {
   }
 
   mount(parent: HTMLElement, place: Place = this.place()) {
-    const { doc } = this.editor.state;
-    const line = doc.line(Math.min(place.page + 1, doc.lines));
     parent.append(this.layer);
     this.setZoom(place.zoom);
-    this.goto(line.from + Math.round(place.part * line.length));
+    this.goto(positionOf(this.editor.state.doc, place));
     this.focus();
     return new Promise<void>((resolve) =>
       this.editor.requestMeasure({ read: () => {}, write: () => requestAnimationFrame(() => resolve()) }));
@@ -203,7 +217,7 @@ export class TextView implements Editable {
 
   set history({ jumps, undo, folds }: Kept) {
     this.jumps = jumps;
-    if (this.tree && folds) this.tree.folds = folds;
+    if (this.tree && folds) this.tree.folds = folds.map((at) => this.taken?.changes.mapPos(at, 1) ?? at);
     if (!undo) return;
     this.editor.setState(this.doc.withUndo(this.editor.state, undo, this.extensions));
     if (this.tree) this.editor.dispatch({ effects: this.cover.reconfigure(COVER) });
@@ -217,8 +231,14 @@ export class TextView implements Editable {
       this.top = this.page.posAtCoords({ x: left, y }, false);
       this.moved = false;
     }
-    const line = this.editor.state.doc.lineAt(this.top);
-    return { page: line.number - 1, part: (this.top - line.from) / (line.length || 1), x: 0, zoom: this.zoom, rotation: 0 };
+    return { ...placeAt(this.editor.state.doc, this.top), x: 0, zoom: this.zoom, rotation: 0 };
+  }
+
+  follow(place: Place): Place {
+    const { taken } = this;
+    if (!taken) return place;
+    this.taken = undefined;
+    return { ...place, ...placeAt(this.editor.state.doc, taken.changes.mapPos(positionOf(taken.doc, place), 1)) };
   }
 
   relayout() {
@@ -348,6 +368,8 @@ export class TextView implements Editable {
   private updated(update: ViewUpdate) {
     this.tree?.update(update);
     if (!update.docChanged) return;
+    this.top = update.changes.mapPos(this.top, 1);
+    if (this.taken) this.taken.changes = this.taken.changes.composeDesc(update.changes);
     if (!this.tree) this.redrawSplit(update);
     this.moved = true;
     this.check();
@@ -365,7 +387,7 @@ export class TextView implements Editable {
     const { scrollTop } = this.el;
     this.editor.setState(state);
     this.el.scrollTop = scrollTop;
-    this.editor.dispatch({ effects: EditorView.scrollIntoView(state.selection.main.head) });
+    if (!this.taken) this.editor.dispatch({ effects: EditorView.scrollIntoView(state.selection.main.head) });
   }
 
   /** Tells when there are unsaved changes, or none any more. */
@@ -390,10 +412,29 @@ export class TextView implements Editable {
     this.check();
   }
 
-  // Until slice 33 a save that would overwrite what another tab wrote asks, like for another program.
-  conflicts = async () => [];
-  resolve = async () => {};
-  takeOver = async () => {};
+  async conflicts() {
+    const conflicts = this.doc.conflicts(this.editor.state);
+    if (!conflicts.length) await this.resolve([]);
+    return conflicts;
+  }
+
+  async resolve(results: Result[]) {
+    this.take(this.doc.resolve(this.editor.state, results));
+  }
+
+  async takeOver(from: Viewer) {
+    this.take(this.doc.takeOver(this.editor.state, (from as TextView).doc));
+  }
+
+  /** Puts into the text what the file got from others. */
+  private take(change?: TransactionSpec) {
+    if (!change) return;
+    const { doc } = this.editor.state;
+    this.taken ??= { doc, changes: ChangeSet.empty(doc.length) };
+    this.editor.dispatch(change);
+    this.check();
+    if (this.search) this.repeat(); // the matches are others now
+  }
 
   async draft() {
     return this.doc.draft(this.editor.state);
@@ -414,6 +455,7 @@ export class TextView implements Editable {
 
   find(query: string, status: (text: string) => void) {
     this.endFind();
+    this.repeat = () => this.find(query, status);
     const { doc } = this.editor.state;
     const from = this.spot;
     const find = finder(query);

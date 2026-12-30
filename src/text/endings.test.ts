@@ -43,6 +43,16 @@ it("keeps the line breaks of lines that are not touched", () => {
   expect(file.written).toBe("a\r\nx\r\ny!\n?c\r\n\n\rd\r\ne");
 });
 
+it("writes what was put in place of a line break", () => {
+  for (const insert of ["x", "one\ntwo", "\n\n"]) {
+    const file = edited("a\r\nb\nc\r\n");
+    file.change({ changes: { from: 3, to: 4, insert } });
+    expect(file.written).toBe(`a\r\nb${insert.replace(/\n/g, "\r\n")}c\r\n`);
+    file.undo();
+    expect(file.written).toBe("a\r\nb\nc\r\n");
+  }
+});
+
 it("brings a removed line break back as it was", () => {
   const file = edited(MIXED);
   file.change({ changes: { from: 1, to: file.at("d") } });

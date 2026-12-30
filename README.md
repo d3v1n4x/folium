@@ -10,8 +10,7 @@ A minimal, keyboard-driven PDF/EPUB reader and text editor (txt, md, json, xml) 
 - No toolbar, menu or tab bar: every command has a key, and Ctrl+/ lists them all
 - Text files (UTF-8 or UTF-16, whose encoding and line breaks stay as they are): Enter or a click starts typing, Esc stops
   it and the bare keys are commands again; undo also works after the tab has slept. Ctrl+N starts a new one, named when
-  it is first saved, and Ctrl+H finds and replaces. Two tabs on one text file do not take over each other's changes yet:
-  a save asks before it overwrites
+  it is first saved, and Ctrl+H finds and replaces
 - Markdown always formatted, with tables, checkboxes and the pictures stored on this computer (none from the web); only
   the line being edited shows its markup, a code block or a table as a whole
 - JSON and XML as a tree that folds, walked and edited row by row: only what is edited changes in the file, and what is
@@ -19,8 +18,9 @@ A minimal, keyboard-driven PDF/EPUB reader and text editor (txt, md, json, xml) 
   source; a value above 5000 characters is cut with `…` until it is edited
 - Several files open at once, each loaded when first used; opening one that is already open asks whether to use its tab
 - Each tab has its own unsaved changes, also on the same file. When another tab on the file saves, it takes over what
-  does not touch them; what both changed is settled in a small window when it saves itself: local | result | incoming,
-  walked with the arrows, Enter accepts, Ctrl+S saves, Esc cancels (all keys are in Ctrl+/)
+  does not touch them (in a text file: neither the same nor adjacent lines); what both changed is settled in a small
+  window when it saves itself: local | result | incoming, walked with the arrows, Enter accepts, Ctrl+S saves, Esc
+  cancels (all keys are in Ctrl+/)
 - Tabs not used for 5 minutes release their memory; their unsaved changes are kept in folium's database, also after a
   crash (those of a PDF with a password only in memory), and the file is written only on Ctrl+S. Coming back restores the view
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB), with a list to jump from or

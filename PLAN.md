@@ -926,13 +926,25 @@ Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests,
 first, middle, last and only place, folded branches, invalid source, undo; all tests and the build pass; seen in the real app.
 **User test:** open a `json` and an `xml`, walk, edit, add and delete rows, break one on purpose.
 
-## Slice 33: text changes per tab. State: todo
+## Slice 33: text changes per tab. State: verified
 Depends on: 30, 31, 32. Files: `src/text/view.ts`, `src/text/merge.ts`, `src/merge.ts`, `src/main.ts`, `package.json`.
 **Build:** SPEC "The same file in several tabs", for text.
 - Merge by lines with `node-diff3`: saved text the tab started from, the tab's text, new saved text. Take over the rest as one
   CodeMirror change that keeps cursor, scroll position and undo; undo never takes back another tab's change.
 - A conflict is one block of lines; only the lines that differ are shown, and its result can be typed.
 - Waking up uses the same merge, also for a file changed by another program meanwhile.
+
+**Notes:**
+- `node-diff3` is not used: `src/text/merge.ts` has its own line comparison, for long files.
+- `TextDocument`: `saved` is what the file has, `base` the same but with the old text where a conflict is open; a save or save as resets
+  both. `saved.time` orders the states of a file: `takeOver` ignores one that is not newer. A tab moving to a new file goes through
+  `write`, which sets it.
+- `Editable.follow(place)` maps a kept place after a merge; `followPlace(tab)` in `main.ts` calls it. What is taken over and conflict
+  results are no undo steps.
+- Conflicts over 2,000 characters show only the part around the difference; a side still over 20,000 can only be taken, not typed.
+- Known limits: undoing an older edit on a line another tab rewrote later can put the old words next to the new ones (redo removes
+  them); a line changed the same way in both tabs next to a line only one changed is a conflict; a sleeping tab without changes loses
+  its undo history when its file changed.
 
 **Done:** tests for merges (same, adjacent and distant lines, insertions at one place, deletions, both ends of the file) and undo after
 one; all tests and the build pass; seen in the real app for all four types, with the tree and the formatted view up to date.

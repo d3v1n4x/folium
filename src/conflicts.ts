@@ -2,6 +2,9 @@ import { keyId } from "./keymap";
 import type { Conflict, Result } from "./merge";
 import { answered, closeBox, frame, modal } from "./palette";
 
+/** Characters that are shown of a side; laying out a line of many more takes minutes. */
+const LONG = 20_000;
+
 /** Lets the user settle every conflict, after the question on screen if there is one; null when cancelled with Esc. */
 export async function openConflicts(conflicts: Conflict[], onClose: () => void): Promise<Result[] | null> {
   while (modal()) await answered();
@@ -27,7 +30,8 @@ export async function openConflicts(conflicts: Conflict[], onClose: () => void):
     };
     const cell = (text: string | null) => {
       const span = document.createElement("span");
-      span.textContent = text || (text === null ? "deleted" : "empty");
+      const cut = text && text.length > LONG ? `${text.slice(0, LONG)}…` : text;
+      span.textContent = cut || (text === null ? "deleted" : "empty");
       span.classList.toggle("nothing", !text);
       return span;
     };
@@ -80,6 +84,7 @@ export async function openConflicts(conflicts: Conflict[], onClose: () => void):
       if (!typed) return;
       const names = typed === "names";
       const text = textOf(i) ?? local ?? incoming ?? "";
+      if (text.length > LONG) return; // only a side can be taken then
       const lines = (value: string) => value.split("\n").map((line) => line.trim());
       const input = document.createElement("textarea");
       input.spellcheck = false;

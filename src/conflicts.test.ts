@@ -119,6 +119,23 @@ it("types a result: Ctrl+Enter confirms, Esc drops it, and it still has to be ac
   expect(await done).toEqual([{ text: "x\n y" }, { text: "gone" }]);
 });
 
+it("cuts a side that is too long to be drawn, which cannot be typed then", async () => {
+  const long = "x".repeat(30_000);
+  const done = open(note(long, "short"));
+  const [local, , incoming] = rows()[0].split(" | ");
+  expect([local, incoming]).toEqual([`>${"x".repeat(20_000)}…`, "short"]);
+  press("KeyE");
+  expect(area()).toBeNull();
+  press("ArrowRight");
+  press("KeyE");
+  expect(area()!.value).toBe("short");
+  press("Escape");
+  press("ArrowLeft");
+  press("Enter");
+  ctrl("KeyS");
+  expect(await done).toEqual(["local"]);
+});
+
 it("types names that are neither empty nor in more lines, and no result that can only take a side", async () => {
   const done = open({ local: "A\nB", incoming: null, typed: "names" }, { local: "first", incoming: "after A", typed: false });
   press("KeyE");

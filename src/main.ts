@@ -154,6 +154,7 @@ async function write(tab: Tab, force = false): Promise<boolean> {
     if (!results) return false;
     await view.resolve(results);
   }
+  followPlace(tab);
   try {
     await view.save(force);
   } catch (error) {
@@ -173,12 +174,22 @@ async function tellTwins(tab: Tab, view: Viewer) {
     try {
       // Also one that is still loading: it may have read the file before the save.
       const other = await twin.loading?.catch(() => undefined);
-      if (other && twin.loading) await other.takeOver(view);
-      else if (view.secret) await hideTwin(twin);
+      if (other && twin.loading) {
+        await other.takeOver(view);
+        followPlace(twin);
+      } else if (view.secret) await hideTwin(twin);
     } catch (error) {
       toast(String(error));
     }
   }
+}
+
+/** A text got other lines from its file: the place kept for a tab off screen goes with its own line. */
+function followPlace(tab: Tab) {
+  const { view } = tab;
+  if (!view || !isEditable(view)) return;
+  const place = view.follow(tab.place);
+  if (view !== shown) tab.place = place;
 }
 
 /** The file of a sleeping tab has a password now: its changes leave the database. */
@@ -259,6 +270,7 @@ async function load(tab: Tab) {
   tab.failed = tab.fresh = false;
   tab.left = performance.now();
   if (tab.history) view.history = tab.history;
+  followPlace(tab);
   tidyDraft(tab); // the file can have the same changes by now
 }
 
