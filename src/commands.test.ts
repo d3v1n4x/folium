@@ -11,7 +11,7 @@ it("gives every command a key of its own, and no function key", () => {
   expect(keys.filter((key) => /\bF\d+$/.test(key))).toEqual([]);
 });
 
-it("lists every command in the help, then the mouse actions and the conflict window", () => {
+it("lists every command in the help, then the mouse actions, text files and the conflict window", () => {
   const lines = helpLines();
   COMMANDS.forEach((c, i) => expect(lines[i]).toContain(c.title));
   expect(lines[0]).toMatch(/^H +highlight$/);
@@ -22,6 +22,7 @@ it("lists every command in the help, then the mouse actions and the conflict win
   expect(lines.slice(COMMANDS.length).map((line) => line.split(/ {2,}/)[0]))
     .toEqual([
       "Ctrl+wheel", "Drag", "Ctrl+click",
+      "Enter", "Esc", "Ctrl+Z", "Ctrl+Y", "Ctrl+A",
       "Up/Down", "Left/Right", "E", "Enter", "Ctrl+Left/Right", "Ctrl+S", "Esc",
     ]);
 });

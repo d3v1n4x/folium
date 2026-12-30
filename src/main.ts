@@ -17,7 +17,7 @@ import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
 import { Tabs, openTab, samePath, tabNames, unsaved, unused } from "./tabs";
 import { toast } from "./toast";
-import { NO_PASSWORD, type Place, type Viewer } from "./viewer";
+import { isBook, NO_PASSWORD, type Place, type Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
 /** The number of the unsaved changes kept in the database while the tab sleeps. */
@@ -60,13 +60,22 @@ let saveTimer = 0;
 const placeOf = (tab: Tab) => (tab.view && tab.view === shown ? shown.place() : tab.place);
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
-const isEpub = (path: string) => /\.epub$/i.test(path);
+const isPdf = (path: string) => /\.pdf$/i.test(path);
+const isText = (path: string) => /\.(txt|md|json|xml)$/i.test(path);
+async function viewFor(path: string) {
+  if (!isText(path)) return isPdf(path) ? PdfView : EpubView;
+  const { TextView } = await import("./text/view"); // the editor is only loaded when it is needed
+  TextView.onDirty = changed;
+  return TextView;
+}
 async function openView({ path, draft }: Tab): Promise<Viewer> {
   const changes = draft == null ? undefined : await readDraft(draft);
-  return (isEpub(path) ? EpubView : PdfView).open(path, toast, changes);
+  return (await viewFor(path)).open(path, toast, changes);
 }
 /** The view on screen, when it is a PDF. */
 const pdf = () => (shown instanceof PdfView ? shown : null);
+/** The view on screen, unless it is a text file. */
+const book = () => (shown && isBook(shown) ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
 /** The other tabs on the file of a tab. */
 const twins = (tab: Tab) => tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path));
@@ -76,10 +85,12 @@ function updateTitle() {
   const tab = tabs.current;
   void getCurrentWindow().setTitle(tab ? names()[tabs.active] + mark(tab) : "folium");
 }
-PdfView.onDirty = EpubView.onDirty = () => {
+/** A file got or lost unsaved changes. */
+function changed() {
   tabs.items.forEach(tidyDraft);
   updateTitle();
-};
+}
+PdfView.onDirty = EpubView.onDirty = changed;
 
 /** Forgets the changes kept for a tab: they are saved, discarded or taken back. */
 function dropDraft(tab: Tab) {
@@ -262,7 +273,7 @@ async function show() {
     shown = leaving;
     leaving = null;
     shown.layer.inert = false;
-    return shown.el.focus();
+    return shown.focus();
   }
   try {
     await load(tab);
@@ -416,11 +427,14 @@ function reopenTab() {
 }
 
 async function openDialog() {
-  const paths = await open({ multiple: true, filters: [{ name: "Books", extensions: ["pdf", "epub"] }] });
+  const paths = await open({
+    multiple: true,
+    filters: [{ name: "Books and text files", extensions: ["pdf", "epub", "txt", "md", "json", "xml"] }],
+  });
   if (paths) await inTurn(() => openPaths(paths));
 }
 
-const focusContent = () => shown?.el.focus();
+const focusContent = () => shown?.focus();
 
 async function switchPassword() {
   try {
@@ -431,7 +445,7 @@ async function switchPassword() {
 }
 
 async function highlightList() {
-  const view = shown;
+  const view = book();
   if (!view) return;
   try {
     const rows = await view.highlights();
@@ -457,7 +471,7 @@ function searchFile() {
 }
 
 async function bookmarks() {
-  const view = shown;
+  const view = book();
   if (!view) return;
   try {
     await openBookmarks(view, focusContent, () => shown === view && !modal());
@@ -467,7 +481,7 @@ async function bookmarks() {
 }
 
 async function bookmarkHere() {
-  const view = shown;
+  const view = book();
   if (!view) return;
   try {
     const { title } = await addBookmark(view);
@@ -520,10 +534,10 @@ function help() {
 }
 
 const actions: Record<Title, () => void> = {
-  highlight: () => shown?.highlight(false),
-  "highlight with note": () => shown?.highlight(true),
-  "edit note, or rename bookmark": () => shown?.editNote(),
-  "delete highlight or bookmark": () => shown?.deleteSelected(),
+  highlight: () => book()?.highlight(false),
+  "highlight with note": () => book()?.highlight(true),
+  "edit note, or rename bookmark": () => book()?.editNote(),
+  "delete highlight or bookmark": () => book()?.deleteSelected(),
   "add bookmark": () => void bookmarkHere(),
   invert: () => (setInvert(!invert), saveSoon()),
   theme: chooseTheme,
@@ -553,12 +567,13 @@ const ONCE: Title[] = ["help", "switch tab", "set or remove password"];
 
 addEventListener("keydown", (e) => {
   if (modal()) return;
-  const command = commandFor(e);
+  const command = commandFor(e, shown?.writing);
   if (command) {
     e.preventDefault(); // also keeps an N from being typed into the note editor it opens
     if (ONCE.includes(command.title) && e.repeat) return; // still held from closing it, or from removing the password
     closeBox();
-    const available = (!command.file || tabs.items.length > 0) && !(command.pdf && isEpub(tabs.current!.path));
+    const path = tabs.current?.path;
+    const available = path === undefined ? !command.file : !(command.pdf && !isPdf(path)) && !(command.book && isText(path));
     if (available) actions[command.title]();
   } else if (e.ctrlKey && e.code === "KeyA") e.preventDefault();
 });

@@ -1,6 +1,6 @@
 # folium
 
-A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no sync, no cloud.
+A minimal, keyboard-driven PDF/EPUB reader and text editor (txt, md, json, xml) for Windows. Runs fully locally: no sync, no cloud.
 
 **Status:** complete. Build the portable exe with `npm run tauri build -- --no-bundle`.
 
@@ -8,6 +8,9 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
 - PDF with continuous scroll, the page grabbed and dragged with the mouse, the page number typed over to jump; EPUB
   always as two pages
 - No toolbar, menu or tab bar: every command has a key, and Ctrl+/ lists them all
+- Text files (UTF-8 or UTF-16, whose encoding and line breaks stay as they are): Enter or a click starts typing, Esc stops
+  it and the bare keys are commands again; undo also works after the tab has slept. Two tabs on one text file do not take
+  over each other's changes yet: a save asks before it overwrites
 - Several files open at once, each loaded when first used; opening one that is already open asks whether to use its tab
 - Each tab has its own unsaved changes, also on the same file. When another tab on the file saves, it takes over what
   does not touch them; what both changed is settled in a small window when it saves itself: local | result | incoming,
@@ -25,7 +28,7 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
 See [SPEC.md](SPEC.md) for the requirements and [PLAN.md](PLAN.md) for progress.
 
 ## Stack
-Tauri 2 (Rust + WebView2), MuPDF, foliate-js, vanilla TypeScript + Vite, SQLite.
+Tauri 2 (Rust + WebView2), MuPDF, foliate-js, CodeMirror, vanilla TypeScript + Vite, SQLite.
 
 ## Development
 Requires Node.js, Rust (MSVC), Visual Studio Build Tools (C++) and LLVM.
@@ -39,4 +42,4 @@ Tests: `npm test` and `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 ## Third-party
 MuPDF is licensed under AGPL-3.0, so distributing builds of folium requires releasing the source under compatible terms.
-foliate-js (MIT) is vendored in `vendor/foliate-js`.
+foliate-js (MIT) is vendored in `vendor/foliate-js`. CodeMirror is MIT too.

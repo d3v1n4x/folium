@@ -3,6 +3,7 @@ pub mod epub;
 pub mod files;
 pub mod launch;
 pub mod pdf;
+pub mod text;
 pub mod window;
 
 use std::{
@@ -19,6 +20,7 @@ use epub::Book;
 use pdf::{Docs, Edit, Incoming, Item, Line, Link, Listed, Mark, Pdf, PdfThread, Stamp};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, http};
+use text::{Encoding, TextFile};
 
 #[derive(Serialize)]
 struct Opened {
@@ -183,6 +185,19 @@ async fn book_entry(books: State<'_, Books>, id: u32, index: usize) -> Result<ta
 fn close_book(books: State<Books>, id: u32) -> Result<(), String> {
     books.lock().map_err(|e| e.to_string())?.remove(&id);
     Ok(())
+}
+
+#[tauri::command]
+async fn open_text(path: String) -> Result<TextFile, String> {
+    tauri::async_runtime::spawn_blocking(move || text::open(&path)).await.map_err(|e| e.to_string())?
+}
+
+/// Writes a text file and returns its new content hash.
+#[tauri::command]
+async fn save_text(path: String, hash: String, force: bool, encoding: Encoding, text: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || text::save(&path, &hash, force, encoding, &text))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -502,6 +517,8 @@ pub fn run() {
             pdf_outline,
             page_find,
             save_epub,
+            open_text,
+            save_text,
             book_highlights,
             save_highlights
         ])

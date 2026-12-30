@@ -46,6 +46,27 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 /* Inverted along with the page, magenta comes out as terminal green. */
 .inverted .epub { filter: invert(1); --mark: #f0f; --mark-edge: #f8f; --match: #04f; --match-current: #08f; }
 
+/* A text file, in the colours of the theme. Typing or not, the editor draws the selection itself. */
+.source { --text: #000; --name: #060; --value: #a40; --faint: #777; --broken: #c00; --selected: #bdf; --match: #fe6; --match-current: #f93; }
+@media (prefers-color-scheme: dark) {
+  .source { --text: #6f6; --name: #fff; --value: #fd8; --faint: #8a8; --broken: #f66; --selected: #265; --match: #640; --match-current: #a50; }
+}
+.source .cm-editor { height: 100%; outline: none; color: var(--text); font-size: calc(var(--zoom, 1) * 13px); }
+.source .cm-scroller { outline: none; font-family: inherit; font-variant-ligatures: none; line-height: 1.6; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); }
+.source .cm-content { padding: 12px 0; user-select: text; caret-color: var(--fg); }
+.source .cm-line { padding: 0 20px; }
+.source .cm-scroller.on-link .cm-content { cursor: pointer; }
+.source .cm-cursor { border-left: 2px solid var(--fg); }
+.source .cm-selectionBackground, .source .cm-focused .cm-selectionBackground { background: var(--selected) !important; }
+.source .match { background: var(--match); }
+.source .match.current { background: var(--match-current); }
+.tok-propertyName, .tok-typeName, .tok-heading, .tok-strong { color: var(--name); }
+.tok-heading, .tok-strong { font-weight: bold; }
+.tok-emphasis { font-style: italic; }
+.tok-string, .tok-number, .tok-bool, .tok-atom, .tok-keyword, .tok-link, .tok-url { color: var(--value); }
+.tok-punctuation, .tok-meta, .tok-comment { color: var(--faint); }
+.tok-invalid { color: var(--broken); }
+
 .text { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; opacity: 0.3; }
 .text span { position: absolute; z-index: 1; white-space: pre; transform-origin: 0 0; color: transparent; font-family: sans-serif; }
 .text .end { position: absolute; inset: 100% 0 0; }

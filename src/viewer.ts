@@ -2,7 +2,7 @@ import type { Row } from "./annotations";
 import type { Entry } from "./bookmarks";
 import type { Conflict, Result } from "./merge";
 
-/** Where a file is being read. `x` is the horizontal scroll as a fraction of the content width. */
+/** Where a file is being read. In a text file `page` is a line and `zoom` the text size. `x` is the horizontal scroll as a fraction of the content width. */
 export interface Place {
   page: number;
   part: number;
@@ -18,11 +18,9 @@ export const NO_PASSWORD = "its password was not given";
 
 /** What a tab needs from the view of its file, whatever the format. */
 export interface Viewer {
-  /** Scrolled or turned, and takes the keyboard. */
-  readonly el: HTMLElement;
   /** Everything of the view that is on screen; fills the window. */
   readonly layer: HTMLElement;
-  /** Jumps so far. A tab keeps it when its view is closed, and gives it to the next one. */
+  /** Jumps so far, and what can be undone. A tab keeps it when its view is closed, and gives it to the next one. */
   history: object;
   /** Called after the place changed. */
   onMove: () => void;
@@ -30,6 +28,10 @@ export interface Viewer {
   mount(parent: HTMLElement, place?: Place): Promise<void>;
   unmount(): void;
   close(): void;
+  /** Takes the keyboard. */
+  focus(): void;
+  /** Bare keys are being typed into the file, so they are no commands. */
+  readonly writing?: boolean;
   place(): Place;
   relayout(): void;
   turn(step: number): void;
@@ -52,6 +54,14 @@ export interface Viewer {
   takeOver(from: Viewer): Promise<void>;
   /** The unsaved changes as text, to open the file with later. */
   draft(): Promise<string>;
+  /** Searches the file; matches are highlighted and `status` gets "current / total". */
+  find(query: string, status: (text: string) => void): void;
+  findStep(by: number): void;
+  endFind(): void;
+}
+
+/** What only a PDF and an EPUB have. */
+export interface Book extends Viewer {
   /** Highlights the selected text, after asking for its note when wanted. */
   highlight(withNote: boolean): void;
   editNote(): void;
@@ -65,8 +75,6 @@ export interface Viewer {
   /** A bookmark at what is on screen. */
   newEntry(): Promise<Entry>;
   visit(entry: Entry): void;
-  /** Searches the file; matches are highlighted and `status` gets "current / total". */
-  find(query: string, status: (text: string) => void): void;
-  findStep(by: number): void;
-  endFind(): void;
 }
+
+export const isBook = (view: Viewer): view is Book => "outline" in view;

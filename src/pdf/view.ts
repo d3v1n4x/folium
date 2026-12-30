@@ -6,7 +6,7 @@ import { History } from "../history";
 import type { Result } from "../merge";
 import { askPassword, openEditor, openNote } from "../palette";
 import { Search } from "../search";
-import { NO_PASSWORD, type Place, type Viewer } from "../viewer";
+import { type Book, NO_PASSWORD, type Place } from "../viewer";
 import type { Mark } from "./changes";
 import { LOCKED, PdfDocument, type Target } from "./document";
 import {
@@ -75,7 +75,7 @@ async function openDocument(path: string): Promise<PdfDocument> {
 }
 
 /** Continuous vertical scroll over one PDF; only the pages near the viewport exist in the DOM. */
-export class PdfView implements Viewer {
+export class PdfView implements Book {
   /** Called after a document got or lost unsaved changes. */
   static onDirty = () => {};
   private readonly marks = new Map<number, Mark[]>();
@@ -224,6 +224,10 @@ export class PdfView implements Viewer {
     this.closed = true;
     this.unmount();
     this.doc.close();
+  }
+
+  focus() {
+    this.el.focus();
   }
 
   get dirty() {

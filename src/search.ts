@@ -1,16 +1,18 @@
 /** NFC lower case with runs of spaces as one, and for each unit the stretch of the source it came from. */
 export function fold(source: string) {
   let text = "";
+  let space = false;
   const starts: number[] = [];
   const ends: number[] = [];
   // A letter and the marks typed after it compose together.
   for (const { 0: cluster, index } of source.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
     let out = /^\s+$/.test(cluster) ? " " : cluster.normalize("NFC").toLowerCase();
-    if (out === " " && text.endsWith(" ")) {
+    if (out === " " && space) {
       ends[ends.length - 1] = index + cluster.length;
       out = "";
     }
     text += out;
+    space = out === " " || (space && !out);
     for (let i = 0; i < out.length; i++) {
       starts.push(index);
       ends.push(index + cluster.length);
@@ -19,17 +21,26 @@ export function fold(source: string) {
   return { text, starts, ends };
 }
 
-/** Where `query` occurs in `source`, ignoring case but not diacritics. */
-export function findAll(source: string, query: string): [number, number][] {
+/** Finds where `query` occurs in a text, ignoring case but not diacritics. */
+export function finder(query: string): (source: string) => [number, number][] {
   const needle = fold(query.trim()).text;
-  const found: [number, number][] = [];
-  if (!needle) return found;
-  const { text, starts, ends } = fold(source);
-  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
-    found.push([starts[i], ends[i + needle.length - 1]]);
-  }
-  return found;
+  if (!needle) return () => [];
+  const words = needle.split(" ").map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
+  const pattern = new RegExp(words.join("\\s+"), "giu");
+  return (source) => {
+    // Without separate marks the text can be searched as it is, which is much faster in a long one.
+    if (!/\p{M}/u.test(source)) return Array.from(source.matchAll(pattern), ({ 0: match, index }) => [index, index + match.length]);
+    const found: [number, number][] = [];
+    const { text, starts, ends } = fold(source);
+    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
+      found.push([starts[i], ends[i + needle.length - 1]]);
+    }
+    return found;
+  };
 }
+
+/** Where `query` occurs in `source`. */
+export const findAll = (source: string, query: string) => finder(query)(source);
 
 export interface Source<M> {
   /** Pages or sections, and the one being read. */

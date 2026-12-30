@@ -10,7 +10,7 @@ import { History } from "../history";
 import type { Result } from "../merge";
 import { openEditor, openNote } from "../palette";
 import { findAll, Search } from "../search";
-import type { Place, Viewer } from "../viewer";
+import type { Book, Place } from "../viewer";
 import { BookDocument, type Mark } from "./document";
 import { type Docs, entryAt, order, sectionDoc, textRange, textRects } from "./marks";
 import { anchorId, stepsTo } from "./toc";
@@ -71,7 +71,7 @@ const MAX_ZOOM = 4;
 const FORWARDED = ["keydown", "keyup", "mousedown", "mouseup", "mousemove", "wheel", "contextmenu"];
 
 /** Two pages of one EPUB side by side. The position is the CFI of what is on screen. */
-export class EpubView implements Viewer {
+export class EpubView implements Book {
   readonly el = document.createElement("div");
   readonly layer = this.el;
   history = new History<string>();
@@ -204,6 +204,10 @@ export class EpubView implements Viewer {
     this.closed = true;
     this.unmount();
     this.doc.close();
+  }
+
+  focus() {
+    this.el.focus();
   }
 
   place(): Place {

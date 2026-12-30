@@ -5,18 +5,20 @@ interface Command {
   key: string; // a `keyId`
   /** Needs an open file. */
   file?: boolean;
-  /** Means nothing for an EPUB. */
+  /** Means nothing for an EPUB or a text file. */
   pdf?: boolean;
+  /** Means nothing for a text file. */
+  book?: boolean;
 }
 
 /** One registry for the keymap and the help; `main.ts` has what each command does. */
 export const COMMANDS = [
-  { title: "highlight", key: "KeyH", file: true },
-  { title: "highlight with note", key: "KeyN", file: true },
-  { title: "edit note, or rename bookmark", key: "KeyE", file: true },
-  { title: "delete highlight or bookmark", key: "KeyD", file: true },
-  { title: "add bookmark", key: "KeyB", file: true },
-  { title: "invert", key: "KeyI" },
+  { title: "highlight", key: "KeyH", file: true, book: true },
+  { title: "highlight with note", key: "KeyN", file: true, book: true },
+  { title: "edit note, or rename bookmark", key: "KeyE", file: true, book: true },
+  { title: "delete highlight or bookmark", key: "KeyD", file: true, book: true },
+  { title: "add bookmark", key: "KeyB", file: true, book: true },
+  { title: "invert", key: "KeyI", book: true },
   { title: "theme", key: "KeyT" },
   { title: "rotate right", key: "KeyR", file: true, pdf: true },
   { title: "previous page", key: "ArrowLeft", file: true },
@@ -25,8 +27,8 @@ export const COMMANDS = [
   { title: "last page", key: "End", file: true },
   { title: "back", key: "Alt+ArrowLeft", file: true },
   { title: "forward", key: "Alt+ArrowRight", file: true },
-  { title: "bookmarks", key: "Ctrl+KeyB", file: true },
-  { title: "highlight list", key: "Ctrl+KeyL", file: true },
+  { title: "bookmarks", key: "Ctrl+KeyB", file: true, book: true },
+  { title: "highlight list", key: "Ctrl+KeyL", file: true, book: true },
   { title: "search", key: "Ctrl+KeyF", file: true },
   { title: "open", key: "Ctrl+KeyO" },
   { title: "save", key: "Ctrl+KeyS", file: true },
@@ -42,9 +44,18 @@ export const COMMANDS = [
 export type Title = (typeof COMMANDS)[number]["title"];
 
 const MOUSE = [
-  ["Ctrl+wheel", "zoom (text size in an EPUB)"],
+  ["Ctrl+wheel", "zoom (text size in an EPUB or a text file)"],
   ["Drag", "grab the page, or select text (PDF)"],
   ["Ctrl+click", "open an external link, or show a whole note"],
+];
+
+/** Text files, where the commands without Ctrl or Alt wait until typing is over. */
+const TEXT = [
+  ["Enter", "text file: start typing (as a click does)"],
+  ["Esc", "text file: stop typing"],
+  ["Ctrl+Z", "text file: undo"],
+  ["Ctrl+Y", "text file: redo"],
+  ["Ctrl+A", "text file: select all"],
 ];
 
 /** The window that settles what two tabs on a file changed differently, before a save. */
@@ -58,14 +69,17 @@ const CONFLICTS = [
   ["Esc", "conflicts: cancel the save"],
 ];
 
-export const commandFor = (e: Parameters<typeof keyId>[0]): (Command & { title: Title }) | undefined =>
-  COMMANDS.find((command) => command.key === keyId(e));
+/** The command of a key; while typing in a text file only those with Ctrl or Alt are. */
+export function commandFor(e: Parameters<typeof keyId>[0], typing = false): (Command & { title: Title }) | undefined {
+  const id = keyId(e);
+  return typing && !/^(Ctrl|Alt)\+/.test(id) ? undefined : COMMANDS.find((command) => command.key === id);
+}
 
-/** Every command, mouse action and key of the conflict window, one per line, whatever is open. */
+/** Every command, mouse action and key of text files and the conflict window, one per line, whatever is open. */
 export function helpLines(): string[] {
   const commands = COMMANDS.map((c: Command) => [
     c.key.replace(/Key|Arrow/g, "").replace("Slash", "/"),
     c.title + (c.pdf ? " (PDF)" : ""),
   ]);
-  return [...commands, ...MOUSE, ...CONFLICTS].map(([keys, what]) => keys.padEnd(17) + what);
+  return [...commands, ...MOUSE, ...TEXT, ...CONFLICTS].map(([keys, what]) => keys.padEnd(17) + what);
 }

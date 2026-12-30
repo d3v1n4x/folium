@@ -13,6 +13,11 @@ describe("findAll", () => {
     const text = "a " + "Tiếng".normalize("NFD") + " \n  Việt b";
     expect(found(text, "TIẾNG  việt")).toEqual([text.slice(2, -2)]);
   });
+  it("takes signs and spaces in the query as they are", () => {
+    expect(found("a.b axb (A.B)  [c]\\d", "a.b")).toEqual(["a.b", "A.B"]);
+    expect(found("a.b axb (A.B)  [c]\\d", " (a.b) [C]\\")).toEqual(["(A.B)  [c]\\"]);
+    expect(found("e\u{301} e", "e")).toEqual(["e"]);
+  });
   it("finds nothing for an empty query", () => expect(found("abc", "  ")).toEqual([]));
 });
 

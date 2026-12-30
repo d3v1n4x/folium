@@ -816,7 +816,7 @@ long), nothing written before a save, no password or note in the database; all t
 file protected by folium opens in Edge with its password.
 **User test:** protect a copy with Ctrl+P and Ctrl+S, open it in another app, remove the password again.
 
-## Slice 29: open and edit text files. State: todo
+## Slice 29: open and edit text files. State: verified
 Depends on: 28. Files: `src/text/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/keymap.ts`, `src/commands.ts`, `src/styles.css`,
 `src-tauri/src/text.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/launch.rs`, `package.json`.
 **Build:** SPEC "Text files" except Ctrl+H, Ctrl+N and the formatted views; `md`, `json` and `xml` show coloured source for now.
@@ -832,6 +832,23 @@ Depends on: 28. Files: `src/text/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/
 - The draft of a text tab: the saved text it started from, the text now, and the undo history.
 - Tabs on one text file have their own changes, but until slice 33 a save by one makes the save of another ask about overwriting.
 - Links: http and https, Ctrl+click only. Prepare one place where slices 31 and 32 plug in their view by file type.
+
+**Notes:**
+- A format plugs in through `FORMATS` in `src/text/formats.ts`: file extension to a lazily loaded CodeMirror `Extension`. Scrolling,
+  place, `find` and starting to type live in `TextView`. Use the bare languages (`markdownLanguage`, ...): the packages' own setup adds
+  tag closing and completion.
+- `TextDocument` (`src/text/document.ts`) holds the saved text, encoding and hash; the editor state holds the text now. A draft has the
+  saved text, the text now, the undo history and the line endings.
+- The editor sees only `\n`; line breaks unlike the file's usual one are kept beside it (`src/text/endings.ts`): whatever replaces the
+  whole state must carry `otherEndings`. Keeping them through undo after sleep relies on the inner shape of CodeMirror's history (tested).
+- `finder(query)` in `src/search.ts` is what Ctrl+F uses. New files default to CRLF.
+- `conflicts`, `resolve` and `takeOver` of `TextView` are placeholders until slice 33, which also removes the README sentence about two
+  tabs on one text file.
+- What only books have is in `Book` (`isBook`) in `src/viewer.ts`; commands have a `book` flag. `writing`: bare keys are being typed.
+- Known limit: in one huge line, adding or undoing a line break is slow (1.8 MB: 2 to 4 s; 6 MB: undoing it froze the app). Slice 32 must
+  count one-line files when it chooses its size.
+- Measured against slice 23 in turns (medians): start 1088 / 937 ms, `large.pdf` 252 / 257 ms, `book.epub` 167 / 172 ms: noise. An 11 MB
+  `txt` opens in 250 ms (287 MB in all), a 9 MB `json` in 310 ms (411 MB).
 
 **Done:** tests: open then save unchanged is byte for byte the same (UTF-8, BOM, UTF-16, CRLF, mixed), refused encodings, launch
 with the new types, typing state against the keymap, drafts with undo; all tests and the build pass; seen in the real app

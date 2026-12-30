@@ -2,16 +2,17 @@
 
 use std::{ffi::OsString, path::Path, sync::Mutex};
 
-/// The books among the arguments of a launch, the program's own name first, as absolute paths. Relative ones start
-/// from `cwd`, the launch's working directory; what is not an existing PDF or EPUB file is left out.
+/// What folium opens.
+const TYPES: [&str; 6] = ["pdf", "epub", "txt", "md", "json", "xml"];
+
+/// The files to open among the arguments of a launch, the program's own name first, as absolute paths. Relative ones start
+/// from `cwd`, the launch's working directory; what is not an existing file of one of the `TYPES` is left out.
 pub fn files(args: impl IntoIterator<Item = OsString>, cwd: &Path) -> Vec<String> {
-    let book = |path: &Path| {
-        path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case("epub"))
-    };
+    let known = |path: &Path| path.extension().is_some_and(|e| TYPES.iter().any(|known| e.eq_ignore_ascii_case(known)));
     args.into_iter()
         .skip(1)
         .filter_map(|arg| std::path::absolute(cwd.join(arg)).ok())
-        .filter(|path| book(path) && path.is_file())
+        .filter(|path| known(path) && path.is_file())
         .filter_map(|path| path.into_os_string().into_string().ok())
         .collect()
 }
@@ -40,7 +41,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("folium launch {name} {}", std::process::id()));
         fs::create_dir_all(dir.join("Sách của tôi")).unwrap();
         fs::create_dir_all(dir.join("folder.pdf")).unwrap();
-        for file in ["a.pdf", "B.EPUB", "notes.txt", "Sách của tôi/Truyện Kiều.pdf"] {
+        for file in ["a.pdf", "B.EPUB", "notes.txt", "đọc.MD", "a.json", "b.xml", "picture.png", "Sách của tôi/Truyện Kiều.pdf"] {
             fs::write(dir.join(file), b"x").unwrap();
         }
         dir
@@ -51,10 +52,10 @@ mod tests {
     }
 
     #[test]
-    fn keeps_only_existing_books_in_order() {
+    fn keeps_only_existing_files_it_can_open_in_order() {
         let dir = folder("pick");
-        let found = pick(&["B.EPUB", "--flag", "notes.txt", "gone.pdf", "folder.pdf", "", "a.pdf"], &dir);
-        let expected: Vec<String> = ["B.EPUB", "a.pdf"].map(|f| dir.join(f).to_str().unwrap().into()).into();
+        let found = pick(&["B.EPUB", "--flag", "notes.txt", "gone.pdf", "picture.png", "đọc.MD", "folder.pdf", "", "b.xml", "a.json", "a.pdf"], &dir);
+        let expected: Vec<String> = ["B.EPUB", "notes.txt", "đọc.MD", "b.xml", "a.json", "a.pdf"].map(|f| dir.join(f).to_str().unwrap().into()).into();
         assert_eq!(found, expected);
         fs::remove_dir_all(dir).unwrap();
     }

@@ -2,13 +2,13 @@ import { type Drop, type Entry, flatten, insertAfter, type Line, move, remove } 
 import { keyId } from "./keymap";
 import { closeBox, frame } from "./palette";
 import { toast } from "./toast";
-import type { Viewer } from "./viewer";
+import type { Book } from "./viewer";
 
 /** Pixels the mouse must travel before a press on a row is a drag rather than a click. */
 const DRAG = 4;
 
 /** Adds a bookmark at what is on screen and returns the new tree with the row it landed on. */
-export async function addBookmark(view: Viewer) {
+export async function addBookmark(view: Book) {
   const entry = await view.newEntry();
   const { tree, current } = await view.outline();
   insertAfter(tree, current, entry);
@@ -18,7 +18,7 @@ export async function addBookmark(view: Viewer) {
 }
 
 /** The Ctrl+B panel: the table of contents, edited in place. */
-export async function openBookmarks(view: Viewer, onClose: () => void, stillWanted: () => boolean) {
+export async function openBookmarks(view: Book, onClose: () => void, stillWanted: () => boolean) {
   let { tree, current } = await view.outline();
   if (!stillWanted()) return;
   const listeners = new AbortController();
