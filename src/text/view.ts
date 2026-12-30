@@ -10,13 +10,13 @@ import { showAddress } from "../address";
 import { History } from "../history";
 import { keyId } from "../keymap";
 import { finder, Search } from "../search";
-import type { Place, Viewer } from "../viewer";
+import type { Editable, Place } from "../viewer";
 import { TextDocument, type Undo } from "./document";
 import { keepEndings } from "./endings";
 import { formatOf } from "./formats";
 import { linkAt, linkFinder } from "./links";
+import { follow, type Match, replacing } from "./replace";
 
-interface Match { from: number; to: number }
 /** What a tab keeps while it sleeps, besides its unsaved changes. */
 interface Kept { jumps: History<number>; undo?: Undo }
 
@@ -37,7 +37,7 @@ const KEYS = keymap.of([
 ]);
 
 /** One text file, scrolled like a page until typing starts. A place in it is a position in the text. */
-export class TextView implements Viewer {
+export class TextView implements Editable {
   /** Called after a file got or lost unsaved changes. */
   static onDirty = () => {};
   /** Everything on screen. */
@@ -50,6 +50,7 @@ export class TextView implements Viewer {
   /** Scrolls; has the keyboard while not typing. */
   private readonly el: HTMLElement;
   private readonly editable = new Compartment();
+  private readonly format = new Compartment();
   private readonly extensions: Extension;
   private doc!: TextDocument;
   private jumps = new History<number>();
@@ -58,6 +59,8 @@ export class TextView implements Viewer {
   private top = 0;
   private moved = false;
   private search?: Search<Match>;
+  /** Over once every match is found. */
+  private searched?: Promise<void>;
 
   private constructor(format: Extension, private readonly onError: (message: string) => void) {
     this.extensions = [
@@ -68,7 +71,7 @@ export class TextView implements Viewer {
       EditorView.lineWrapping,
       drawSelection(),
       syntaxHighlighting(classHighlighter),
-      format,
+      this.format.of(format),
       EditorView.decorations.of((view) => this.matches(view)),
       EditorView.updateListener.of((update) => this.updated(update)),
       EditorView.domEventHandlers({
@@ -258,7 +261,7 @@ export class TextView implements Viewer {
   }
 
   /** Starts typing, where the cursor is if that can be seen. */
-  private type() {
+  type() {
     if (this.writing) return;
     this.writing = true;
     const { head } = this.editor.state.selection.main;
@@ -294,6 +297,14 @@ export class TextView implements Viewer {
     this.check(); // more may have been typed meanwhile
   }
 
+  /** From then on it is shown as a file of the new type. */
+  async saveAs(path: string) {
+    const format = await formatOf(path);
+    await this.doc.saveAs(this.editor.state, path);
+    this.editor.dispatch({ effects: this.format.reconfigure(format) });
+    this.check();
+  }
+
   // Until slice 33 a save that would overwrite what another tab wrote asks, like for another program.
   conflicts = async () => [];
   resolve = async () => {};
@@ -326,6 +337,7 @@ export class TextView implements Viewer {
       from: Math.floor((doc.lineAt(from).number - 1) / UNIT),
       find: async (unit) => {
         await new Promise((resolve) => setTimeout(resolve)); // the window stays alive in a long file
+        const { doc } = this.editor.state; // matches may have been replaced meanwhile
         const found: Match[] = [];
         let { from } = doc.line(unit * UNIT + 1);
         for (const line of doc.iterLines(unit * UNIT + 1, Math.min((unit + 1) * UNIT, doc.lines) + 1)) {
@@ -346,11 +358,27 @@ export class TextView implements Viewer {
       status,
     });
     this.search = search;
-    void search.run();
+    this.searched = search.run();
   }
 
   findStep(by: number) {
     this.search?.step(by);
+  }
+
+  replace(text: string) {
+    const { search } = this;
+    search?.drop((match) => {
+      const change = replacing(this.editor.state, [match], text);
+      follow(search.units.flat(), change.changes);
+      this.editor.dispatch(change);
+    });
+  }
+
+  async replaceAll(text: string) {
+    const { search } = this;
+    await this.searched;
+    if (!search || this.search !== search) return; // closed, or another search meanwhile
+    this.editor.dispatch(replacing(this.editor.state, search.dropAll(), text));
   }
 
   endFind() {

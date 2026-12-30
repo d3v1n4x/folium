@@ -31,6 +31,9 @@ fn place_at(r: &Row, from: usize) -> Result<Place> {
     })
 }
 
+/// The path of a tab that has no file yet.
+const UNTITLED: &str = "untitled";
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Tab {
     pub path: String,
@@ -56,7 +59,7 @@ impl Session {
         let (mut missing, mut kept) = (Vec::new(), Vec::new());
         let (mut i, mut before_active) = (0, 0);
         self.tabs.retain(|tab| {
-            let gone = !exists(&tab.path);
+            let gone = tab.path != UNTITLED && !exists(&tab.path);
             let keep = !gone || tab.draft.is_some();
             if gone {
                 let paths = if keep { &mut kept } else { &mut missing };
@@ -448,6 +451,14 @@ mod tests {
         let mut session = Session { tabs: vec![tab("gone", 0), kept.clone(), tab("a", 2)], active: 1, ..Session::default() };
         assert_eq!(session.drop_missing(|p| p != "gone"), (vec!["gone".to_string()], vec!["gone".to_string()]));
         assert_eq!((session.tabs.len(), &session.tabs[session.active]), (2, &kept));
+    }
+
+    #[test]
+    fn a_tab_without_a_file_is_not_missing() {
+        let tabs = vec![tab(UNTITLED, 0), Tab { draft: Some(7), ..tab(UNTITLED, 0) }, tab("gone", 0)];
+        let mut session = Session { tabs: tabs.clone(), active: 1, ..Session::default() };
+        assert_eq!(session.drop_missing(|_| false), (vec!["gone".to_string()], vec![]));
+        assert_eq!((&session.tabs[..], session.active), (&tabs[..2], 1));
     }
 
     #[test]

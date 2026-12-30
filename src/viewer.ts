@@ -78,3 +78,17 @@ export interface Book extends Viewer {
 }
 
 export const isBook = (view: Viewer): view is Book => "outline" in view;
+
+/** What only a text file has. */
+export interface Editable extends Viewer {
+  /** Starts typing. */
+  type(): void;
+  /** Writes the text to another file, also over an existing one, and goes on with that. */
+  saveAs(path: string): Promise<void>;
+  /** Replaces the current match of `find` and goes to the next one. */
+  replace(text: string): void;
+  /** Replaces every match that is left. */
+  replaceAll(text: string): Promise<void>;
+}
+
+export const isEditable = (view: Viewer): view is Editable => "replaceAll" in view;

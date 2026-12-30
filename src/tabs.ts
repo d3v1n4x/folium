@@ -12,6 +12,10 @@ export function tabNames(paths: string[]): string[] {
   });
 }
 
+/** The path of a tab that has no file yet; the path of a file always starts at a drive or a share. */
+export const UNTITLED = "untitled";
+export const unnamed = (tab: { path: string }) => tab.path === UNTITLED;
+
 /** Windows paths ignore case. */
 export const samePath = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

@@ -22,7 +22,7 @@ it("lists every command in the help, then the mouse actions, text files and the 
   expect(lines.slice(COMMANDS.length).map((line) => line.split(/ {2,}/)[0]))
     .toEqual([
       "Ctrl+wheel", "Drag", "Ctrl+click",
-      "Enter", "Esc", "Ctrl+Z", "Ctrl+Y", "Ctrl+A",
+      "Enter", "Esc", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Tab", "Enter", "Ctrl+Enter",
       "Up/Down", "Left/Right", "E", "Enter", "Ctrl+Left/Right", "Ctrl+S", "Esc",
     ]);
 });

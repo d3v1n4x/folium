@@ -4,7 +4,7 @@ import "@fontsource/jetbrains-mono/vietnamese-400.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save as chooseFile } from "@tauri-apps/plugin-dialog";
 import { commandFor, helpLines, type Title } from "./commands";
 import { openConflicts } from "./conflicts";
 import { deleteRow, type Draft, hideDraft, readDraft, rowOf, writeDraft } from "./drafts";
@@ -12,17 +12,18 @@ import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import {
   answered, ask, closeBox, type Corner, keepCorners, type Kind, modal, openChoice, openHelp, openList, openSearch,
+  type Replace,
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
-import { Tabs, openTab, samePath, tabNames, unsaved, unused } from "./tabs";
+import { Tabs, openTab, samePath, tabNames, unnamed, unsaved, UNTITLED, unused } from "./tabs";
 import { toast } from "./toast";
-import { isBook, NO_PASSWORD, type Place, type Viewer } from "./viewer";
+import { type Editable, isBook, isEditable, NO_PASSWORD, type Place, type Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
 /** The number of the unsaved changes kept in the database while the tab sleeps. */
 interface Stored extends Saved { draft?: number | null }
-/** Without `loading` and `view` the tab is asleep. */
+/** Its `path` is `UNTITLED` until the first save. Without `loading` and `view` the tab is asleep. */
 interface Tab extends Saved {
   /** Its unsaved changes, kept while it sleeps. */
   draft?: Draft | null;
@@ -61,7 +62,9 @@ const placeOf = (tab: Tab) => (tab.view && tab.view === shown ? shown.place() : 
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
 const isPdf = (path: string) => /\.pdf$/i.test(path);
-const isText = (path: string) => /\.(txt|md|json|xml)$/i.test(path);
+const isTextFile = (path: string) => /\.(txt|md|json|xml)$/i.test(path);
+const isText = (path: string) => path === UNTITLED || isTextFile(path);
+const newPlace = (): Place => ({ page: 0, part: 0, x: 0, zoom: 1, rotation: 0 });
 async function viewFor(path: string) {
   if (!isText(path)) return isPdf(path) ? PdfView : EpubView;
   const { TextView } = await import("./text/view"); // the editor is only loaded when it is needed
@@ -76,6 +79,8 @@ async function openView({ path, draft }: Tab): Promise<Viewer> {
 const pdf = () => (shown instanceof PdfView ? shown : null);
 /** The view on screen, unless it is a text file. */
 const book = () => (shown && isBook(shown) ? shown : null);
+/** The view on screen, when it is a text file. */
+const editable = () => (shown && isEditable(shown) ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
 /** The other tabs on the file of a tab. */
 const twins = (tab: Tab) => tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path));
@@ -120,7 +125,25 @@ function saveTab(tab: Tab): Promise<boolean> {
   return done;
 }
 
+/** The first save of a tab without a file: asks for one, which is that of the tab from then on. */
+async function writeNew(tab: Tab): Promise<boolean> {
+  const types = { Text: "txt", Markdown: "md", JSON: "json", XML: "xml" };
+  const path = await chooseFile({ filters: Object.entries(types).map(([name, type]) => ({ name, extensions: [type] })) });
+  if (path === null) return false;
+  if (!isTextFile(path)) throw `${fileName(path)}: only txt, md, json and xml can be saved`;
+  if (openTab(tabs.items, path)) throw `${fileName(path)} is open in another tab`;
+  await load(tab);
+  if (!tab.view) return false; // the tab was closed meanwhile
+  tab.left = performance.now(); // it must not fall asleep during the save
+  await (tab.view as Editable).saveAs(path);
+  tab.path = path;
+  changed();
+  saveSoon();
+  return true;
+}
+
 async function write(tab: Tab, force = false): Promise<boolean> {
+  if (unnamed(tab)) return writeNew(tab);
   await load(tab);
   const { view } = tab;
   if (!view) return false; // the tab was closed meanwhile
@@ -298,8 +321,7 @@ async function show() {
     } else if (error === NO_PASSWORD && !tab.fresh) tabs.close(i, discard(tab));
     else {
       if (error !== NO_PASSWORD) toast(String(error));
-      discard(tab);
-      tabs.remove(i);
+      remove(tab);
     }
     if (active && next) tabs.active = tabs.items.indexOf(next);
     void show();
@@ -325,6 +347,12 @@ function discard(tab: Tab): Saved {
   tab.view = tab.loading = undefined;
   tab.place = last.place;
   return last;
+}
+
+/** Frees a tab for good. */
+function remove(tab: Tab) {
+  discard(tab);
+  tabs.remove(tabs.items.indexOf(tab));
 }
 
 /** How long a tab stays awake after leaving the screen. */
@@ -370,19 +398,22 @@ async function closeTab() {
   if (!tab) return;
   if (!(await settle(tab)) || tabs.current !== tab) return;
   dropDraft(tab);
-  tabs.close(tabs.active, discard(tab));
+  if (unnamed(tab)) remove(tab); // there is nothing to reopen
+  else tabs.close(tabs.active, discard(tab));
   void show();
   saveSoon();
 }
 
 async function closeAllTabs() {
   if (!(await settleAll())) return;
-  const current = tabs.current;
-  if (!current) return;
   tabs.items.forEach(dropDraft);
-  const data = tabs.items.map((tab) => (tab === current ? saved(tab) : discard(tab)));
-  discard(current); // last, so its place is the one remembered for a file open twice
-  tabs.closeAll(data);
+  tabs.items.filter(unnamed).forEach(remove); // there is nothing to reopen
+  const current = tabs.current;
+  if (current) {
+    const data = tabs.items.map((tab) => (tab === current ? saved(tab) : discard(tab)));
+    discard(current); // last, so its place is the one remembered for a file open twice
+    tabs.closeAll(data);
+  }
   void show();
   saveSoon();
 }
@@ -404,7 +435,7 @@ async function openPaths(paths: string[]) {
       }
       if (!tab) {
         const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
-        tab = { path, place: place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 } };
+        tab = { path, place: place ?? newPlace() };
         tabs.insert(tab);
         if (first) tab.fresh = true;
       }
@@ -416,6 +447,13 @@ async function openPaths(paths: string[]) {
     }
   }
   saveSoon();
+}
+
+async function newFile() {
+  const tab: Tab = { path: UNTITLED, place: newPlace() };
+  tabs.insert(tab);
+  await activate(tabs.items.indexOf(tab));
+  if (tab.view && tab.view === shown) editable()?.type();
 }
 
 function reopenTab() {
@@ -457,7 +495,7 @@ async function highlightList() {
   }
 }
 
-function searchFile() {
+function searchFile(replace?: Replace) {
   const view = shown;
   if (!view) return;
   const status = openSearch(
@@ -467,7 +505,13 @@ function searchFile() {
       view.endFind();
       focusContent();
     },
+    replace,
   );
+}
+
+function replaceInFile() {
+  const view = editable();
+  if (view) searchFile({ one: (text) => view.replace(text), all: (text) => void view.replaceAll(text) });
 }
 
 async function bookmarks() {
@@ -550,7 +594,9 @@ const actions: Record<Title, () => void> = {
   forward: () => shown?.forward(),
   bookmarks: () => void bookmarks(),
   "highlight list": () => void highlightList(),
-  search: searchFile,
+  search: () => searchFile(),
+  "find and replace": replaceInFile,
+  "new text file": () => void inTurn(newFile),
   open: () => void openDialog(),
   save: saveCurrent,
   quit: () => void getCurrentWindow().close(),
@@ -563,7 +609,7 @@ const actions: Record<Title, () => void> = {
 };
 
 /** Commands that a key held down does not repeat. */
-const ONCE: Title[] = ["help", "switch tab", "set or remove password"];
+const ONCE: Title[] = ["help", "new text file", "switch tab", "set or remove password"];
 
 addEventListener("keydown", (e) => {
   if (modal()) return;
@@ -573,7 +619,9 @@ addEventListener("keydown", (e) => {
     if (ONCE.includes(command.title) && e.repeat) return; // still held from closing it, or from removing the password
     closeBox();
     const path = tabs.current?.path;
-    const available = path === undefined ? !command.file : !(command.pdf && !isPdf(path)) && !(command.book && isText(path));
+    const available = path === undefined
+      ? !command.file
+      : !(command.pdf && !isPdf(path)) && !(isText(path) ? command.book : command.text);
     if (available) actions[command.title]();
   } else if (e.ctrlKey && e.code === "KeyA") e.preventDefault();
 });
@@ -650,7 +698,9 @@ void getCurrentWindow().onCloseRequested(async (event) => {
   if (closing) return event.preventDefault();
   closing = true;
   if (await settleAll()) {
+    const discarded = tabs.items.filter((tab) => unnamed(tab) && unsaved(tab));
     tabs.items.forEach(dropDraft);
+    for (const tab of discarded) tabs.remove(tabs.items.indexOf(tab));
     await save();
   } else event.preventDefault();
   closing = false;

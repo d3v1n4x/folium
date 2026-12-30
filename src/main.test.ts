@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+// The app is loaded anew for each test.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+const until = (check: () => void) => vi.waitFor(check, 10_000);
+
+/** What outlives the app: the files and the database. */
+let disk: Record<string, string>;
+let drafts: Map<number, string>;
+let session: { tabs: { path: string; draft?: number | null }[]; active: number; invert: boolean; theme: number };
+/** What the Windows dialog for saving answers, and the title of the window. */
+let chosen: (string | null)[];
+let title: string;
+let quit: () => Promise<boolean>;
+
+const backend: Record<string, (args: any) => unknown> = {
+  load_session: () => ({ session: structuredClone(session), missing: [], kept: [], popups: {} }),
+  save_session: (args) => void (session = structuredClone(args.session)),
+  save_draft: ({ id, changes }) => {
+    const row = id ?? Math.max(0, ...drafts.keys()) + 1;
+    drafts.set(row, changes);
+    return row;
+  },
+  load_draft: ({ id }) => drafts.get(id),
+  delete_draft: ({ id }) => void drafts.delete(id),
+  open_text: ({ path }) => ({ text: disk[path], encoding: "utf8", hash: disk[path] }),
+  save_text: ({ path, text }) => (disk[path] = text),
+  launched_files: () => [],
+  file_place: () => null,
+  remember_place: () => {},
+};
+vi.mock("@tauri-apps/api/core", () => ({ invoke: async (command: string, args: unknown) => backend[command](args) }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => {} }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => chosen.shift() }));
+vi.mock("./epub/view", () => ({ EpubView: class {} }));
+vi.mock("./pdf/view", () => ({ PdfView: class {} }));
+vi.mock("./effects/rain", () => ({ rain: () => () => {} }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    setTitle: async (text: string) => (title = text),
+    setTheme: async () => {},
+    onResized: async () => {},
+    /** Closing resolves to whether the window went. */
+    onCloseRequested: async (handler: (event: { preventDefault(): void }) => Promise<void>) => {
+      quit = async () => {
+        let gone = true;
+        await handler({ preventDefault: () => (gone = false) });
+        return gone;
+      };
+    },
+  }),
+}));
+
+beforeAll(() => {
+  // jsdom has none of these
+  Object.defineProperty(document, "fonts", { value: { load: async () => [], ready: Promise.resolve() } });
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  Element.prototype.scrollIntoView = () => {};
+  vi.stubGlobal("matchMedia", () => ({ addEventListener: () => {}, removeEventListener: () => {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  for (const name of ["setTimeout", "setInterval"] as const) {
+    const real = window[name].bind(window) as (job: () => void, ms?: number) => ReturnType<typeof setTimeout>;
+    vi.stubGlobal(name, (job: () => void, ms?: number) => {
+      const timer = real(job, ms);
+      timers.push(timer);
+      return timer;
+    });
+  }
+});
+
+const app = window as unknown as { openPath(path: string): Promise<void>; sleepAfter(ms: number): void };
+let listeners: [string, EventListener][] = [];
+let timers: ReturnType<typeof setTimeout>[] = [];
+/** Starts the app; one that runs already is gone as in a crash. */
+async function start() {
+  for (const [type, listener] of listeners) removeEventListener(type, listener);
+  timers.forEach(clearTimeout);
+  timers = [];
+  document.body.replaceChildren();
+  vi.resetModules();
+  title = "";
+  const add = vi.spyOn(window, "addEventListener");
+  await import("./main");
+  listeners = add.mock.calls.map(([type, listener]) => [type, listener as EventListener]);
+  add.mockRestore();
+  await until(() => expect(title).not.toBe(""));
+}
+beforeEach(async () => {
+  [disk, drafts, chosen] = [{ "C:\\a.txt": "a" }, new Map(), []];
+  session = { tabs: [], active: 0, invert: false, theme: 0 };
+  await start();
+});
+
+const press = (code: string, init: KeyboardEventInit = {}) =>
+  document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true, cancelable: true, ...init }));
+const ctrl = (key: string, shiftKey = false) => press(`Key${key}`, { ctrlKey: true, shiftKey });
+const content = () => document.querySelector(".view:not([inert]) .cm-content");
+const titled = (text: string) => until(() => expect(title).toBe(text));
+const asked = (text: string) => until(() => expect(document.querySelector(".box p")?.textContent).toBe(text));
+const paths = () => session.tabs.map((tab) => tab.path);
+
+async function type(text: string) {
+  const { EditorView } = await import("@codemirror/view");
+  const view = EditorView.findFromDOM(content() as HTMLElement)!;
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+}
+async function newFile(text = "") {
+  const before = document.querySelector(".view:not([inert])");
+  ctrl("N");
+  await until(() => {
+    expect(document.querySelector(".view:not([inert])")).not.toBe(before);
+    expect(content()?.getAttribute("contenteditable")).toBe("true");
+  });
+  if (text) await type(text);
+}
+
+it("opens a new empty tab, ready for typing, that closes without a question", async () => {
+  await newFile();
+  expect([title, document.activeElement]).toEqual(["untitled", content()]);
+  await type("x");
+  expect(title).toBe("untitled*");
+  await type("");
+  expect(title).toBe("untitled");
+  ctrl("W");
+  await titled("folium");
+  ctrl("T", true);
+  expect(title).toBe("folium");
+});
+
+it("asks for the name on the first save, and is that file from then on", async () => {
+  await newFile("# một");
+  chosen = [null, "C:\\b.log", "C:\\b.md"];
+  ctrl("S");
+  await until(() => expect(chosen.length).toBe(2));
+  ctrl("S");
+  await until(() => expect(document.querySelector(".toast")?.textContent).toMatch(/^b\.log: only/));
+  expect([title, Object.keys(disk)]).toEqual(["untitled*", ["C:\\a.txt"]]);
+  ctrl("S");
+  await titled("b.md");
+  expect(disk["C:\\b.md"]).toBe("# một");
+  expect(document.querySelector(".tok-heading")).not.toBeNull();
+  await type("hai");
+  expect(title).toBe("b.md*");
+  ctrl("S");
+  await titled("b.md");
+  expect(disk["C:\\b.md"]).toBe("hai");
+  // Closed as any file, it can be reopened.
+  ctrl("W");
+  await titled("folium");
+  ctrl("T", true);
+  await until(() => expect([title, content()?.textContent]).toEqual(["b.md", "hai"]));
+});
+
+it("is not saved over a file open in another tab", async () => {
+  await app.openPath("C:\\a.txt");
+  await newFile("new");
+  chosen = ["c:\\A.TXT"];
+  ctrl("S");
+  await until(() => expect(document.querySelector(".toast")?.textContent).toBe("A.TXT is open in another tab"));
+  expect([title, disk]).toEqual(["untitled*", { "C:\\a.txt": "a" }]);
+});
+
+it("sleeps with its text, which also survives a crash", async () => {
+  await newFile("một");
+  await newFile("hai");
+  await titled("untitled (2)*");
+  await app.openPath("C:\\a.txt");
+  app.sleepAfter(1);
+  await until(() => expect(session.tabs.map((tab) => tab.draft != null)).toEqual([true, true, false]));
+  await start(); // after a crash
+  await titled("a.txt");
+  ctrl("W");
+  await titled("untitled (2)*");
+  await until(() => expect(content()?.textContent).toBe("hai"));
+  chosen = ["C:\\hai.txt"];
+  ctrl("S");
+  await titled("hai.txt");
+  expect([disk["C:\\hai.txt"], drafts.size]).toEqual(["hai", 1]);
+  ctrl("W");
+  await titled("untitled*");
+  await until(() => expect(content()?.textContent).toBe("một"));
+});
+
+it("is gone once discarded, whichever way it is closed", async () => {
+  await app.openPath("C:\\a.txt");
+  await newFile("một");
+  ctrl("W");
+  await asked("Save changes to untitled?");
+  press("ArrowDown");
+  press("Enter");
+  await titled("a.txt");
+
+  await newFile("hai");
+  ctrl("W", true);
+  await asked("Save changes to untitled?");
+  press("ArrowDown");
+  press("Enter");
+  await titled("folium");
+  ctrl("T", true);
+  await titled("a.txt");
+  ctrl("T", true);
+  expect(title).toBe("a.txt");
+
+  await newFile("ba");
+  const gone = quit();
+  await asked("Save changes to untitled?");
+  press("ArrowDown");
+  press("Enter");
+  expect([await gone, paths(), drafts.size]).toEqual([true, ["C:\\a.txt"], 0]);
+});
+
+it("is saved when it is closed, or stays when no name is given", async () => {
+  await newFile("một");
+  chosen = [null, "C:\\b.txt"];
+  ctrl("W");
+  await asked("Save changes to untitled?");
+  press("Enter");
+  await until(() => expect(chosen.length).toBe(1));
+  expect(title).toBe("untitled*");
+  const gone = quit();
+  await asked("Save changes to untitled?");
+  press("Enter");
+  expect([await gone, disk["C:\\b.txt"], paths()]).toEqual([true, "một", ["C:\\b.txt"]]);
+});

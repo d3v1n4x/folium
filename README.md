@@ -9,8 +9,9 @@ A minimal, keyboard-driven PDF/EPUB reader and text editor (txt, md, json, xml) 
   always as two pages
 - No toolbar, menu or tab bar: every command has a key, and Ctrl+/ lists them all
 - Text files (UTF-8 or UTF-16, whose encoding and line breaks stay as they are): Enter or a click starts typing, Esc stops
-  it and the bare keys are commands again; undo also works after the tab has slept. Two tabs on one text file do not take
-  over each other's changes yet: a save asks before it overwrites
+  it and the bare keys are commands again; undo also works after the tab has slept. Ctrl+N starts a new one, named when
+  it is first saved, and Ctrl+H finds and replaces. Two tabs on one text file do not take over each other's changes yet:
+  a save asks before it overwrites
 - Markdown always formatted, with tables, checkboxes and the pictures stored on this computer (none from the web); only
   the line being edited shows its markup, a code block or a table as a whole
 - Several files open at once, each loaded when first used; opening one that is already open asks whether to use its tab
