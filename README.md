@@ -23,6 +23,8 @@ A minimal, keyboard-driven PDF/EPUB reader and text editor (txt, md, json, xml) 
   cancels (all keys are in Ctrl+/)
 - Tabs not used for 5 minutes release their memory; their unsaved changes are kept in folium's database, also after a
   crash (those of a PDF with a password only in memory), and the file is written only on Ctrl+S. Coming back restores the view
+- Ctrl+Shift+S saves as: the changes go to the new file, which the tab goes on with, and the old one stays as it was. A
+  text file can become any of the four types; a PDF keeps its password, and the highlights of an EPUB stay with both files
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB), with a list to jump from or
   delete in
 - Editable table of contents and bookmarks, written into the file

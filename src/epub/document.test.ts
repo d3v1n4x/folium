@@ -9,6 +9,8 @@ import { anchorId, elementAt } from "./toc";
 /** A stand-in for the Rust side: the book on disk, the highlights in the database and the books held in memory. */
 type Files = Record<string, string>;
 let disk: Files;
+/** The books saved under another name. */
+let copies: Record<string, Files>;
 let database: { hash: string; path: string; highlights: Highlight[] }[];
 const held = new Map<number, Files>();
 let last = 0;
@@ -23,10 +25,11 @@ const stored = (hash: string, path: string) =>
   database.find((book) => book.hash === hash) ?? database.find((book) => book.path === path);
 
 const backend: Record<string, (args: any) => unknown> = {
-  open_book: () => {
+  open_book: ({ path }) => {
     const id = ++last;
-    held.set(id, { ...disk });
-    return { id, entries: Object.entries(disk).map(([name, text]) => [name, text.length]) };
+    const files = copies[path] ?? disk;
+    held.set(id, { ...files });
+    return { id, entries: Object.entries(files).map(([name, text]) => [name, text.length]) };
   },
   book_entry: ({ id, index }) => new TextEncoder().encode(Object.values(held.get(id)!)[index]),
   close_book: ({ id }) => void held.delete(id),
@@ -40,9 +43,20 @@ const backend: Record<string, (args: any) => unknown> = {
     if (book) Object.assign(book, { hash, path, highlights });
     else database.push({ hash, path, highlights });
   },
-  save_epub: async ({ hash, force, files }) => {
+  copy_epub: ({ id, path, files }) => {
+    if (refusal) throw refusal;
+    copies[path] = { ...held.get(id)!, ...files };
+    return hashOf(copies[path]);
+  },
+  copy_highlights: ({ from, hash, path, highlights }) => {
+    if (broken) throw broken;
+    // The database side has its own tests; here every path has its entry.
+    database = [from, { hash, path, highlights }, ...database.filter((book) => ![from.path, path].includes(book.path))];
+  },
+  save_epub: async ({ path, hash, force, files }) => {
     if (hold) await hold;
     if (refusal) throw refusal;
+    if (copies[path]) return hashOf((copies[path] = { ...copies[path], ...files }));
     if (!force && hash !== hashOf(disk)) throw "changed";
     disk = { ...disk, ...files };
     return hashOf(disk);
@@ -69,6 +83,7 @@ const mark = (x: number, note: string, id = ""): Highlight =>
 beforeEach(() => {
   refusal = broken = hold = null;
   closeAll();
+  copies = {};
   disk = {
     mimetype: "application/epub+zip",
     "META-INF/container.xml": `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="ops/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
@@ -81,8 +96,8 @@ beforeEach(() => {
 });
 
 const opened: BookDocument[] = [];
-const open = async (draft?: string) => {
-  const doc = await BookDocument.open("a.epub");
+const open = async (draft?: string, path = "a.epub") => {
+  const doc = await BookDocument.open(path);
   if (draft !== undefined) await doc.wake(draft);
   opened.push(doc);
   return doc;
@@ -98,10 +113,10 @@ const names = (tree: Entry[]): string =>
   tree.map(({ title, children }) => title + (children.length ? `(${names(children)})` : "")).join(" ");
 const bookmarks = async (doc: BookDocument) => names(await doc.outline());
 /** The table of contents of the file, as another reader sees it. */
-const written = () => {
+const written = (files = disk) => {
   const list = (ol: Element): string => [...ol.children].map((li) =>
     li.children[0].textContent! + (li.children[1] ? `(${list(li.children[1])})` : "")).join(" ");
-  return list(new DOMParser().parseFromString(disk["ops/nav.xhtml"], "application/xml").querySelector("nav > ol")!);
+  return list(new DOMParser().parseFromString(files["ops/nav.xhtml"], "application/xml").querySelector("nav > ol")!);
 };
 const change = async (doc: BookDocument, job: (tree: Entry[], entry: (title: string) => Entry) => void) => {
   const tree = await doc.outline();
@@ -412,6 +427,86 @@ describe("several tabs", () => {
     await save(a, [b, late]);
     expect([saved(), written(), disk[chapter].includes("Mới")])
       .toEqual([["0:A", "20:b", "30:c", "40:from b"], "One(Unter) Drei", true]);
+  });
+});
+
+describe("saved as another file", () => {
+  const stored = (path: string) => show(database.find((book) => book.path === path)!.highlights);
+
+  it("goes on with that, and leaves the old file and the other tabs on it as they were", async () => {
+    const [a, b] = [await open(), await open()];
+    const before = disk;
+    await note(a, 0, "x");
+    await a.add(mark(40, "n"));
+    const added = await bookmark(a, "New", 1);
+    await change(a, (tree) => tree.push(added));
+    await note(b, 0, "b");
+    await a.saveAs("b.epub");
+    expect([a.dirty, seen(a), await bookmarks(a)]).toEqual([false, ["0:x", "20:b", "30:c", "40:n"], "One(Sub) Two New"]);
+    expect([stored("b.epub"), written(copies["b.epub"])]).toEqual([seen(a), "One(Sub) Two New"]);
+    expect(copies["b.epub"][chapter]).toContain('id="folium-1-1"');
+    expect([disk, stored("a.epub"), seen(b)]).toEqual([before, ["0:a", "20:b", "30:c"], ["0:b", "20:b", "30:c"]]);
+
+    // Each is a book of its own from then on.
+    await note(a, 0, "y");
+    await change(a, (_, entry) => (entry("Two").title = "Zwei"));
+    await save(a);
+    await save(b);
+    expect([stored("b.epub")[0], written(copies["b.epub"]), stored("a.epub")[0], disk]).toEqual(["0:y", "One(Sub) Zwei New", "0:b", before]);
+    const late = await open(undefined, "b.epub");
+    expect([seen(late), await bookmarks(late)]).toEqual([seen(a), await bookmarks(a)]);
+  });
+
+  it("is an equal book without changes to its contents", async () => {
+    const doc = await open();
+    await doc.saveAs("b.epub");
+    expect([copies["b.epub"], stored("b.epub"), stored("a.epub")]).toEqual([disk, ["0:a", "20:b", "30:c"], ["0:a", "20:b", "30:c"]]);
+  });
+
+  it("has the bookmarks saved since the book was read, by this tab or another, also when the old file is gone", async () => {
+    const [a, b] = [await open(), await open()];
+    const added = await bookmark(a, "New", 1);
+    await change(a, (tree) => tree.push(added));
+    await save(a, [b]);
+    disk = {};
+    for (const [doc, path] of [[a, "b.epub"], [b, "c.epub"], [a, "d.epub"]] as const) {
+      await doc.saveAs(path);
+      expect(written(copies[path])).toBe("One(Sub) Two New");
+      expect(copies[path][chapter]).toContain('id="folium-1-1"');
+    }
+  });
+
+  it("takes the side of the tab in a conflict with the old file, and asks nothing later", async () => {
+    const [a, b] = [await open(), await open()];
+    await note(b, 0, "B");
+    await b.remove(at(b, 20));
+    await b.add(mark(40, "mine"));
+    await change(b, (_, entry) => (entry("Two").title = "Two B"));
+    await note(a, 0, "A");
+    await note(a, 20, "A");
+    await note(a, 30, "A");
+    await a.add(mark(40, "theirs"));
+    await change(a, (_, entry) => (entry("Two").title = "Two A"));
+    await save(a, [b]);
+    await b.saveAs("b.epub");
+    expect([stored("b.epub"), written(copies["b.epub"]), b.dirty]).toEqual([["0:B", "30:A", "40:mine"], "One(Sub) Two B", false]);
+    expect(await b.conflicts()).toEqual([]);
+    expect([stored("a.epub"), written()]).toEqual([["0:A", "20:A", "30:A", "40:theirs"], "One(Sub) Two A"]);
+  });
+
+  it("stays with the old file and its changes when that fails", async () => {
+    const doc = await open();
+    await note(doc, 0, "x");
+    await change(doc, (_, entry) => (entry("Two").title = "Zwei"));
+    refusal = "locked";
+    await expect(doc.saveAs("b.epub")).rejects.toBe("locked");
+    refusal = null;
+    broken = "disk full";
+    await expect(doc.saveAs("b.epub")).rejects.toBe("disk full");
+    broken = null;
+    expect([doc.dirty, saved(), written()]).toEqual([true, ["0:a", "20:b", "30:c"], "One(Sub) Two"]);
+    await save(doc);
+    expect([saved(), written()]).toEqual([["0:x", "20:b", "30:c"], "One(Sub) Zwei"]);
   });
 });
 

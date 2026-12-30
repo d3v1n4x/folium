@@ -18,7 +18,7 @@ import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
 import { Tabs, openTab, samePath, tabNames, unnamed, unsaved, UNTITLED, unused } from "./tabs";
 import { toast } from "./toast";
-import { type Editable, isBook, isEditable, NO_PASSWORD, type Place, type Viewer } from "./viewer";
+import { isBook, isEditable, NO_PASSWORD, type Place, type Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
 /** The number of the unsaved changes kept in the database while the tab sleeps. */
@@ -62,8 +62,10 @@ const placeOf = (tab: Tab) => (tab.view && tab.view === shown ? shown.place() : 
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
 const isPdf = (path: string) => /\.pdf$/i.test(path);
-const isTextFile = (path: string) => /\.(txt|md|json|xml)$/i.test(path);
-const isText = (path: string) => path === UNTITLED || isTextFile(path);
+const typeOf = (path: string) => path.split(".").pop()!.toLowerCase();
+/** The types a file can be saved as; a text file can become another of its group. */
+const TYPES = [{ txt: "Text", md: "Markdown", json: "JSON", xml: "XML" }, { pdf: "PDF" }, { epub: "EPUB" }] as Record<string, string>[];
+const isText = (path: string) => path === UNTITLED || typeOf(path) in TYPES[0];
 const newPlace = (): Place => ({ page: 0, part: 0, x: 0, zoom: 1, rotation: 0 });
 async function viewFor(path: string) {
   if (!isText(path)) return isPdf(path) ? PdfView : EpubView;
@@ -116,8 +118,8 @@ function tidyDraft(tab: Tab) {
 let saving: Promise<unknown> = Promise.resolve();
 
 /** Saves the changes of a tab, waking it first; false when they are still unsaved. */
-function saveTab(tab: Tab): Promise<boolean> {
-  const done = saving.then(() => write(tab)).catch((error) => {
+function saveTab(tab: Tab, how: (tab: Tab) => Promise<boolean> = write): Promise<boolean> {
+  const done = saving.then(() => how(tab)).catch((error) => {
     if (error !== NO_PASSWORD) toast(String(error));
     return false;
   });
@@ -125,25 +127,33 @@ function saveTab(tab: Tab): Promise<boolean> {
   return done;
 }
 
-/** The first save of a tab without a file: asks for one, which is that of the tab from then on. */
-async function writeNew(tab: Tab): Promise<boolean> {
-  const types = { Text: "txt", Markdown: "md", JSON: "json", XML: "xml" };
-  const path = await chooseFile({ filters: Object.entries(types).map(([name, type]) => ({ name, extensions: [type] })) });
+/** Asks for a file and writes the tab with its changes to that one, which is the file of the tab from then on. */
+async function writeAs(tab: Tab): Promise<boolean> {
+  const own = unnamed(tab) ? "txt" : typeOf(tab.path);
+  const group = TYPES.find((types) => own in types)!;
+  const types = [own, ...Object.keys(group).filter((type) => type !== own)]; // the dialog starts with the first
+  const path = await chooseFile({
+    defaultPath: unnamed(tab) ? undefined : tab.path,
+    filters: types.map((type) => ({ name: group[type], extensions: [type] })),
+  });
   if (path === null) return false;
-  if (!isTextFile(path)) throw `${fileName(path)}: only txt, md, json and xml can be saved`;
-  if (openTab(tabs.items, path)) throw `${fileName(path)} is open in another tab`;
+  if (!types.includes(typeOf(path))) throw `${fileName(path)}: only possible as ${types.join(", ")}`;
+  if (openTab(tabs.items.filter((t) => t !== tab), path)) throw `${fileName(path)} is open in another tab`;
+  if (samePath(path, tab.path)) return write(tab);
   await load(tab);
-  if (!tab.view) return false; // the tab was closed meanwhile
+  const { view } = tab;
+  if (!view) return false; // the tab was closed meanwhile
   tab.left = performance.now(); // it must not fall asleep during the save
-  await (tab.view as Editable).saveAs(path);
+  await view.saveAs(path);
   tab.path = path;
+  dropDraft(tab); // it is about the file before
   changed();
   saveSoon();
   return true;
 }
 
 async function write(tab: Tab, force = false): Promise<boolean> {
-  if (unnamed(tab)) return writeNew(tab);
+  if (unnamed(tab)) return writeAs(tab);
   await load(tab);
   const { view } = tab;
   if (!view) return false; // the tab was closed meanwhile
@@ -201,9 +211,9 @@ async function hideTwin(tab: Tab) {
   saveSoon();
 }
 
-function saveCurrent() {
+function saveCurrent(how?: typeof writeAs) {
   const tab = tabs.current;
-  if (tab) void saveTab(tab);
+  if (tab) void saveTab(tab, how);
 }
 
 /** Asks what to do with unsaved changes; false to leave everything open. */
@@ -610,7 +620,8 @@ const actions: Record<Title, () => void> = {
   "find and replace": replaceInFile,
   "new text file": () => void inTurn(newFile),
   open: () => void openDialog(),
-  save: saveCurrent,
+  save: () => saveCurrent(),
+  "save as": () => saveCurrent(writeAs),
   quit: () => void getCurrentWindow().close(),
   "set or remove password": () => void switchPassword(),
   "close tab": () => void closeTab(),
@@ -621,7 +632,7 @@ const actions: Record<Title, () => void> = {
 };
 
 /** Commands that a key held down does not repeat. */
-const ONCE: Title[] = ["help", "new text file", "switch tab", "set or remove password"];
+const ONCE: Title[] = ["help", "new text file", "save as", "switch tab", "set or remove password"];
 
 addEventListener("keydown", (e) => {
   if (modal()) return;

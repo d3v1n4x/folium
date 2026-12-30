@@ -9,6 +9,8 @@ import type { Quad } from "./text";
 interface Item { id?: number | null; title: string; page?: number | null; top?: number; children: Item[] }
 interface File { next: number; pages: number; marks: Map<number, { page: number; quads: Quad[]; note: string }>; outline: Item[]; password: number | null }
 let disk: File;
+/** The files saved under another name. */
+let copies: Record<string, File>;
 let docs: Map<number, { live: File; file: File; next?: File }>;
 /** The passwords given since the app started; a file and a document have their place here. */
 let passwords: string[];
@@ -56,15 +58,17 @@ const backend: Record<string, (args: any) => unknown> = {
   passage_text: ({ page, quads }) => `words ${page}/${quads[0][0]}`,
   pdf_outline: ({ id }) => docs.get(id)!.live.outline,
   pdf_stamp: ({ id }) => stampOf(docs.get(id)!.file),
-  save_pdf: async ({ id, outline, password }) => {
+  save_pdf: async ({ id, to, outline, password }) => {
     const doc = docs.get(id)!;
     const number = (items: Item[]): Item[] =>
       items.map(({ id, title, page, top, children }) => ({ id: id ?? doc.live.next++, title, page, top, children: number(children) }));
     if (outline) doc.live.outline = number(outline);
     if (hold) await hold;
     if (refusal) throw refusal;
-    disk = { ...copy(doc.live), password };
-    doc.file = copy(disk);
+    const written = { ...copy(doc.live), password };
+    if (to) copies[to] = written;
+    else disk = written;
+    doc.file = copy(written);
   },
   follow_pdf: ({ id, from, pages }) => {
     const doc = docs.get(id)!;
@@ -105,6 +109,7 @@ beforeEach(() => {
   docs = new Map();
   refusal = hold = null;
   passwords = [];
+  copies = {};
   disk = {
     password: null,
     next: 20,
@@ -354,6 +359,35 @@ describe("several tabs", () => {
     expect(await bookmarks(b)).toBe("Two Eins(Sub) From A");
     await save(b, [a]);
     expect(names(disk.outline)).toBe("Two Eins(Sub) From A");
+  });
+});
+
+describe("saved as another file", () => {
+  it("has the changes, those in a conflict too, and the old file stays as it was", async () => {
+    const [a, b] = [await open(), await open()];
+    await note(b, 0, "B");
+    await b.add(1, at(40), "new");
+    await change(b, (_, entry) => (entry("Two").title = "Two B"));
+    await b.protect("one");
+    await note(a, 0, "A");
+    await change(a, (_, entry) => (entry("Two").title = "Two A"));
+    await save(a, [b]);
+    const before = copy(disk);
+    await b.saveAs("b.pdf");
+    const marks = [...copies["b.pdf"].marks.values()].map((mark) => mark.note).sort();
+    expect([marks, names(copies["b.pdf"].outline), passwords[copies["b.pdf"].password!]]).toEqual([["B", "b", "c", "new"], "One(Sub) Two B", "one"]);
+    expect([b.dirty, b.locked, await b.conflicts(), disk]).toEqual([false, true, [], before]);
+  });
+
+  it("is written without changes too, and keeps them when that fails", async () => {
+    const doc = await open();
+    const before = copy(disk);
+    await doc.saveAs("b.pdf");
+    expect(copies["b.pdf"]).toEqual(before);
+    await note(doc, 0, "x");
+    refusal = "locked";
+    await expect(doc.saveAs("c.pdf")).rejects.toBe("locked");
+    expect([doc.dirty, await seen(doc), copies["c.pdf"]]).toEqual([true, ["0:x", "20:b"], undefined]);
   });
 });
 

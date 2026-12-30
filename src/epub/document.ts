@@ -6,7 +6,7 @@ import { TabDocument } from "../document";
 import { applied, type Items } from "../merge";
 import { hasDrm, scalable, scalableMarkup } from "./book";
 import { type Highlight, order, RULES } from "./marks";
-import { anchoredChapters, tocFiles } from "./toc";
+import { anchoredChapters, type Read, tocFiles } from "./toc";
 
 /** A highlight as the view knows it. */
 export interface Mark extends Highlight { key: string }
@@ -31,6 +31,16 @@ type Origins = Record<keyof Saved, string>;
 /** What was last read or saved of each book that is open in a tab. */
 const books = new Map<string, { saved: Saved; refs: number }>();
 let clock = 0;
+
+/** One more tab, or one less, is on the book at `path`. */
+function share(path: string, saved: Saved) {
+  const key = path.toLowerCase();
+  books.set(key, { saved, refs: (books.get(key)?.refs ?? 0) + 1 });
+}
+function unshare(path: string) {
+  const key = path.toLowerCase();
+  if (--books.get(key)!.refs === 0) books.delete(key);
+}
 
 const entries = (items: TocItem[]): Entry[] =>
   items.map(({ label, href, subitems }) => ({ title: label ?? "", href, children: entries(subitems ?? []) }));
@@ -76,18 +86,24 @@ async function readBook(files: Files): Promise<EPUB> {
   return book;
 }
 
+/** The files of a book to rewrite for this table of contents, with the ids its bookmarks need. */
+const tableOfContents = async (read: Read, toc: Kept[]) =>
+  ({ ...(await anchoredChapters(read, toc)), ...(await tocFiles(read, toc)) });
+
 /** The book of one tab. Highlights are saved in the database, the table of contents in the file. */
 export class BookDocument extends TabDocument<Highlight> {
   protected readonly rules = () => RULES;
   protected readonly compare = order;
   private closed = false;
-  /** The `origin` of what `book` was read from. */
+  /** The `origin` and the hash of what `book` was read from. */
   private read: string;
+  private held: string;
 
-  private constructor(private readonly path: string, private files: Files, public book: EPUB, private saved: Saved) {
+  private constructor(private path: string, private files: Files, public book: EPUB, private saved: Saved) {
     super();
     this.state = { saved: saved.marks.items, marks: new Map() };
     this.read = saved.file.origin;
+    this.held = saved.file.hash;
   }
 
   static async open(path: string): Promise<BookDocument> {
@@ -100,11 +116,11 @@ export class BookDocument extends TabDocument<Highlight> {
         readBook(files),
       ]);
       const known = books.get(path.toLowerCase());
-      const saved = known?.saved.file.hash === hash ? known.saved : {
+      const saved: Saved = known?.saved.file.hash === hash ? known.saved : {
         file: { hash, toc: keyed(entries(book.toc ?? [])), origin: newKey(), at },
         marks: { items: new Map(highlights.map((mark) => [newKey(), mark])), origin: newKey() },
       };
-      books.set(path.toLowerCase(), { saved, refs: (known?.refs ?? 0) + 1 });
+      share(path, saved);
       return new BookDocument(path, files, book, saved);
     } catch (error) {
       files.close();
@@ -114,8 +130,7 @@ export class BookDocument extends TabDocument<Highlight> {
 
   close() {
     this.closed = true;
-    const shared = books.get(this.path.toLowerCase())!;
-    if (--shared.refs === 0) books.delete(this.path.toLowerCase());
+    unshare(this.path);
     this.book.destroy();
     this.files.close();
   }
@@ -184,11 +199,7 @@ export class BookDocument extends TabDocument<Highlight> {
         this.state = { ...this.state, outline: undefined };
         this.publish({ ...this.saved, file });
       }
-      const items = new Map(this.saved.marks.items);
-      for (const [key, change] of marks) {
-        if (change.mine) items.set(savedKey(key, change), change.mine);
-        else items.delete(savedKey(key, change));
-      }
+      const items = this.items();
       // Also after a change to the file alone, so the stored hash follows it.
       const { hash } = this.saved.file;
       await invoke("save_highlights", { path: this.path, hash, highlights: [...items.values()] });
@@ -196,6 +207,43 @@ export class BookDocument extends TabDocument<Highlight> {
       this.publish({ ...this.saved, marks: { ...this.saved.marks, items } });
       this.onDirty();
       await this.readAgain();
+    });
+  }
+
+  /** The highlights with the changes, as they are to be saved. */
+  private items(): Items<Highlight> {
+    const items = new Map(this.saved.marks.items);
+    for (const [key, change] of this.state.marks) {
+      if (change.mine) items.set(savedKey(key, change), change.mine);
+      else items.delete(savedKey(key, change));
+    }
+    return items;
+  }
+
+  /** Writes the book with the changes to another file, also over an existing one, and goes on with that. */
+  saveAs(path: string) {
+    return this.run(async () => {
+      const { outline } = this.state;
+      const { hash, toc } = this.saved.file;
+      const tree = structuredClone(outline?.mine ?? toc);
+      // The copy is made of the book in memory, which does not have the bookmarks saved since it was read.
+      const files = outline || this.held !== hash ? await tableOfContents(this.files.loadText, tree) : {};
+      const written = await invoke<string>("copy_epub", { id: this.files.id, path, files });
+      const items = this.items();
+      const from = { hash, path: this.path, highlights: [...this.saved.marks.items.values()] };
+      await invoke("copy_highlights", { from, hash: written, path, highlights: [...items.values()] });
+      const saved: Saved = {
+        file: { hash: written, toc: keyed(tree), origin: this.read, at: ++clock },
+        marks: { ...this.saved.marks, items },
+      };
+      if (!this.closed) {
+        unshare(this.path);
+        share(path, saved);
+      }
+      this.path = path;
+      this.saved = saved;
+      this.state = { saved: items, marks: new Map() };
+      this.onDirty();
     });
   }
 
@@ -207,14 +255,15 @@ export class BookDocument extends TabDocument<Highlight> {
     const disk = await openFiles(path);
     let files;
     try {
-      files = { ...(await anchoredChapters(disk.loadText, toc)), ...(await tocFiles(disk.loadText, toc)) };
+      files = await tableOfContents(disk.loadText, toc);
     } finally {
       disk.close();
     }
     const written = await invoke<string>("save_epub", { path, hash, force, files });
-    for (const { entry } of flatten(toc)) {
-      delete entry.anchor; // its element has the id now
-      if (force) delete entry.cfi; // may be another place in chapters another program wrote
+    // These may mean another place in chapters another program wrote.
+    if (force) for (const { entry } of flatten(toc)) {
+      delete entry.anchor;
+      delete entry.cfi;
     }
     return { hash: written, toc: keyed(toc), origin: force ? newKey() : origin, at: ++clock };
   }
@@ -266,7 +315,7 @@ export class BookDocument extends TabDocument<Highlight> {
 
   /** Reads the chapters again when another program wrote them; until that works the old ones stay. */
   private async readAgain() {
-    const { origin } = this.saved.file;
+    const { origin, hash } = this.saved.file;
     if (this.read === origin) return;
     let files: Files | undefined;
     try {
@@ -274,7 +323,7 @@ export class BookDocument extends TabDocument<Highlight> {
       const book = await readBook(files);
       if (this.closed) return files.close();
       const old = { files: this.files, book: this.book };
-      Object.assign(this, { files, book, read: origin });
+      Object.assign(this, { files, book, read: origin, held: hash });
       this.onReload(true);
       old.book.destroy();
       old.files.close();

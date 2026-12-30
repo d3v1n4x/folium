@@ -11,6 +11,10 @@ let drafts: Map<number, string>;
 let session: { tabs: { path: string; place: { page: number }; draft?: number | null }[]; active: number; invert: boolean; theme: number };
 /** What the Windows dialog for saving answers, and the title of the window. */
 let chosen: (string | null)[];
+/** What the last of those dialogs was given. */
+let offered: { defaultPath?: string; filters: { extensions: string[] }[] };
+/** Why a text file cannot be written. */
+let refusal: string | null;
 let title: string;
 let quit: () => Promise<boolean>;
 
@@ -25,16 +29,27 @@ const backend: Record<string, (args: any) => unknown> = {
   load_draft: ({ id }) => drafts.get(id),
   delete_draft: ({ id }) => void drafts.delete(id),
   open_text: ({ path }) => ({ text: disk[path], encoding: "utf8", hash: disk[path] }),
-  save_text: ({ path, text }) => (disk[path] = text),
+  save_text: ({ path, text }) => {
+    if (refusal) throw refusal;
+    return (disk[path] = text);
+  },
   launched_files: () => [],
   file_place: () => null,
   remember_place: () => {},
 };
 vi.mock("@tauri-apps/api/core", () => ({ invoke: async (command: string, args: unknown) => backend[command](args) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => {} }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async () => chosen.shift() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: async () => null, save: async (options: typeof offered) => ((offered = options), chosen.shift()) }));
 vi.mock("./epub/view", () => ({ EpubView: class {} }));
-vi.mock("./pdf/view", () => ({ PdfView: class {} }));
+/** A PDF that only knows where it was saved. */
+vi.mock("./pdf/view", () => ({
+  PdfView: class {
+    static open = async () => ({
+      layer: document.createElement("div"), history: {}, place: () => ({ page: 4 }), focus() {}, unmount() {}, close() {},
+      mount: async () => {}, saveAs: async (path: string) => void (disk[path] = "pdf"),
+    });
+  },
+}));
 vi.mock("./effects/rain", () => ({ rain: () => () => {} }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
@@ -90,7 +105,7 @@ async function start() {
   await until(() => expect(title).not.toBe(""));
 }
 beforeEach(async () => {
-  [disk, drafts, chosen] = [{ "C:\\a.txt": "a" }, new Map(), []];
+  [disk, drafts, chosen, refusal] = [{ "C:\\a.txt": "a" }, new Map(), [], null];
   session = { tabs: [], active: 0, invert: false, theme: 0 };
   await start();
 });
@@ -309,4 +324,68 @@ it("wakes up with what another tab saved, also after a crash, where it was read"
   ctrl("S");
   await titled("a.txt (2)");
   expect([disk["C:\\a.txt"], drafts.size]).toEqual(["0\n1\n2\n3\n4\nmine", 0]);
+});
+
+const toasted = (text: string) => until(() => expect(document.querySelector(".toast")?.textContent).toBe(text));
+
+it("saves as another file, which the tab goes on with", async () => {
+  disk["C:\\a.txt"] = "1\n2\n3";
+  await app.openPath("C:\\a.txt");
+  await openAgain("C:\\a.txt");
+  await drawn("a.txt (2)", "123");
+  await type("# mine\n2\n3");
+  chosen = [null, "C:\\b.pdf", "c:\\A.txt"];
+  ctrl("S", true);
+  await until(() => expect(chosen.length).toBe(2));
+  expect([offered.defaultPath, offered.filters.flatMap((filter) => filter.extensions)]).toEqual(["C:\\a.txt", ["txt", "md", "json", "xml"]]);
+  ctrl("S", true);
+  await toasted("b.pdf: only possible as txt, md, json, xml");
+  ctrl("S", true);
+  await toasted("A.txt is open in another tab");
+  refusal = "locked";
+  chosen = ["C:\\b.md"];
+  ctrl("S", true);
+  await toasted("locked");
+  expect([title, disk]).toEqual(["a.txt (2)*", { "C:\\a.txt": "1\n2\n3" }]);
+
+  refusal = null;
+  chosen = ["C:\\b.md"];
+  ctrl("S", true);
+  await titled("b.md");
+  expect(disk).toEqual({ "C:\\a.txt": "1\n2\n3", "C:\\b.md": "# mine\n2\n3" });
+  expect(document.querySelector(".tok-heading")).not.toBeNull();
+  await until(() => expect(paths()).toEqual(["C:\\a.txt", "C:\\b.md"]));
+  await type("later");
+  ctrl("S");
+  await titled("b.md");
+  expect(disk).toEqual({ "C:\\a.txt": "1\n2\n3", "C:\\b.md": "later" });
+  switchBack();
+  await drawn("a.txt", "123");
+});
+
+it("forgets what a tab kept while it slept once that is in another file", async () => {
+  await app.openPath("C:\\a.txt");
+  await type("mine");
+  await newFile();
+  app.sleepAfter(1);
+  await until(() => expect(drafts.size).toBe(1));
+  app.sleepAfter(60_000);
+  switchBack();
+  await until(() => expect(content()?.textContent).toBe("mine"));
+  chosen = ["C:\\b.txt"];
+  ctrl("S", true);
+  await titled("b.txt");
+  expect([drafts.size, disk]).toEqual([0, { "C:\\a.txt": "a", "C:\\b.txt": "mine" }]);
+});
+
+it("saves a PDF as a PDF only", async () => {
+  await app.openPath("C:\\a.pdf");
+  await titled("a.pdf");
+  chosen = ["C:\\b.txt", "C:\\b.pdf"];
+  ctrl("S", true);
+  await toasted("b.txt: only possible as pdf");
+  ctrl("S", true);
+  await titled("b.pdf");
+  expect(disk).toEqual({ "C:\\a.txt": "a", "C:\\b.pdf": "pdf" });
+  await until(() => expect(session.tabs).toEqual([{ path: "C:\\b.pdf", place: { page: 4 }, draft: null }]));
 });

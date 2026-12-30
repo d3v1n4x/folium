@@ -8,6 +8,7 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{Arc, mpsc},
     thread,
+    time::SystemTime,
 };
 
 pub use outline::Item;
@@ -408,6 +409,20 @@ impl Pdf {
             return Ok(());
         }
         let checked = files::check_writable(&self.path, force, |current| *current == *self.file.bytes)?;
+        self.write(&self.path.clone(), checked)
+    }
+
+    /// Writes the document with its changes to another file, also over an existing one, which is its file from then on.
+    /// When that fails it stays with its old file.
+    pub fn save_as(&mut self, path: &str) -> Result<(), String> {
+        let checked = files::check_writable(path, true, |_| true)?;
+        self.write(path, checked)?;
+        self.path = path.into();
+        Ok(())
+    }
+
+    /// `checked` as `files::replace` takes it.
+    fn write(&mut self, path: &str, checked: Option<SystemTime>) -> Result<(), String> {
         let number = |password: &Option<Password>| password.as_ref().map(|p| p.number);
         let keep = number(&self.protection) == number(&self.data.password);
         let mut options = PdfWriteOptions::default();
@@ -421,10 +436,13 @@ impl Pdf {
         if !keep {
             self.drop_protection().map_err(|e| e.to_string())?;
         }
-        let (tmp, bytes) = files::write_beside(&self.path, |tmp| {
-            if keep && self.doc.can_be_saved_incrementally() {
+        let (tmp, bytes) = files::write_beside(path, |tmp| {
+            if keep && (!self.dirty || self.doc.can_be_saved_incrementally()) {
                 // An incremental save appends to what is already there.
                 fs::File::create(tmp).and_then(|mut f| f.write_all(&self.data.bytes)).map_err(|e| e.to_string())?;
+                if !self.dirty {
+                    return Ok(());
+                }
                 options.set_incremental(true);
             }
             self.doc.save_with_options(tmp, options).map_err(|e| e.to_string())
@@ -438,7 +456,7 @@ impl Pdf {
             "Cannot save: what was written does not open again"
         })?;
         self.data = Arc::new(Content { bytes, password: self.protection.clone() });
-        files::replace(&tmp, &self.path, checked)?;
+        files::replace(&tmp, path, checked)?;
         self.file = self.data.clone();
         self.dirty = false;
         Ok(())
@@ -581,6 +599,16 @@ impl Docs {
         }
         let path = self.get(&id).ok_or("closed")?.path.clone();
         Ok(self.remember(&path, text).number)
+    }
+
+    /// Saves the document of a tab as another file, whose password is then known too.
+    pub fn save_as(&mut self, id: u32, path: &str) -> Result<(), String> {
+        let pdf = self.get_mut(&id).ok_or("closed")?;
+        pdf.save_as(path)?;
+        if let Some(password) = pdf.file.password.clone() {
+            self.remember(path, password.text);
+        }
+        Ok(())
     }
 
     pub fn password(&self, number: usize) -> Result<&Password, String> {
@@ -1052,6 +1080,102 @@ mod tests {
         docs.get_mut(&id).unwrap().save(false).unwrap();
         assert_eq!(notes(&Pdf::open(&path).unwrap()), [format!("{mark}:last")]);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn saved_as_another_file_the_old_one_stays_as_it_was() {
+        let (path, to) = (copy("as-from"), copy("as-to").to_uppercase());
+        let original = fs::read(&path).unwrap();
+        fs::write(&to, "another file").unwrap();
+        let (mut docs, id) = opened(&path, None);
+        docs.save_as(id, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), original, "without changes it is a copy");
+
+        let pdf = docs.get_mut(&id).unwrap();
+        pdf.highlight(0, &[first_word(pdf)], "one").unwrap();
+        pdf.set_outline(&[Item { title: "Mục".into(), page: Some(0), ..Item::default() }]).unwrap();
+        docs.save_as(id, &path.replace("as-from", "as-third")).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), original);
+        let third = path.replace("as-from", "as-third");
+        let read = Pdf::open(&third).unwrap();
+        assert_eq!((read.marks(0).unwrap()[0].note.as_str(), read.outline().unwrap()[0].title.as_str()), ("one", "Mục"));
+
+        // From then on it is the file of the tab.
+        let pdf = docs.get_mut(&id).unwrap();
+        assert!(!pdf.dirty && pdf.is_at(&third));
+        pdf.highlight(0, &[pdf.text(0).unwrap()[0].quads[3]], "two").unwrap();
+        pdf.save(false).unwrap();
+        assert_eq!(Pdf::open(&third).unwrap().marks(0).unwrap().len(), 2);
+        assert_eq!((fs::read(&path).unwrap(), fs::read(&to).unwrap()), (original.clone(), original));
+        for path in [path, to, third] {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn saved_as_another_file_it_keeps_its_password() {
+        let path = protected("as-lock", "mật khẩu");
+        let original = fs::read(&path).unwrap();
+        let to = path.replace("as-lock", "as-lock-to");
+        for changed in [false, true] {
+            let (mut docs, id) = opened(&path, Some("mật khẩu"));
+            let pdf = docs.get_mut(&id).unwrap();
+            if changed {
+                pdf.highlight(0, &[first_word(pdf)], "a secret note").unwrap();
+            }
+            docs.save_as(id, &to).unwrap();
+            assert_eq!(refusal(&to, None), LOCKED);
+            assert!(!contains(&fs::read(&to).unwrap(), "a secret"));
+            assert_eq!(opened(&to, Some("mật khẩu")).0[&1].marks(0).unwrap().len(), usize::from(changed));
+            docs.remove(&id);
+            assert_eq!(Pdf::open_beside(&to, &mut docs, None).unwrap().password(), Some(0), "not asked for again");
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+
+        // An unsaved new password, or none, goes to the new file only.
+        for wanted in [Some("new"), None] {
+            let (mut docs, id) = opened(&path, Some("mật khẩu"));
+            let number = wanted.map(|text| docs.new_password(id, text).unwrap());
+            let password = number.map(|number| docs.password(number).unwrap().clone());
+            docs.get_mut(&id).unwrap().protect(password);
+            docs.save_as(id, &to).unwrap();
+            assert_eq!(docs[&id].password(), number);
+            assert!(text_of(&opened(&to, wanted).0[&1]).contains("Tiếng Việt"));
+            assert_eq!(Pdf::open(&to).err(), wanted.map(|_| LOCKED.to_string()));
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+        for path in [path, to] {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_refused_save_as_changes_nothing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = protected("as-refused", "old");
+        let to = copy("as-refused-to");
+        let (original, target) = (fs::read(&path).unwrap(), fs::read(&to).unwrap());
+        let (mut docs, id) = opened(&path, Some("old"));
+        let quad = first_word(&docs[&id]);
+        docs.get_mut(&id).unwrap().highlight(0, &[quad], "kept").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&to).unwrap();
+        assert_eq!(docs.save_as(id, &to).unwrap_err(), files::REFUSED);
+        assert!(docs.save_as(id, "C:\\no such folder\\a.pdf").is_err());
+        drop(held);
+        assert_eq!((fs::read(&path).unwrap(), fs::read(&to).unwrap()), (original.clone(), target));
+        assert!(!Path::new(&format!("{to}.folium-tmp")).exists());
+
+        // The app starts again from the file with the changes, which can then be saved to the old one.
+        let pdf = docs.get_mut(&id).unwrap();
+        assert!(pdf.is_at(&path) && pdf.dirty);
+        pdf.rebase(&[edit(None, &[quad], Some("kept"))]).unwrap();
+        assert_eq!(pdf.password(), Some(0));
+        pdf.save(false).unwrap();
+        assert_eq!(refusal(&path, None), LOCKED);
+        assert_eq!(opened(&path, Some("old")).0[&1].marks(0).unwrap()[0].note, "kept");
+        for path in [path, to] {
+            fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

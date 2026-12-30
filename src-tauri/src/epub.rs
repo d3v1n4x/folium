@@ -99,6 +99,19 @@ pub fn save(path: &str, hash: &str, force: bool, changed: BTreeMap<String, Strin
     Ok(content_hash(&bytes))
 }
 
+/// Writes a copy of an open book, with these entries replaced, also over an existing file. Returns its hash.
+pub fn copy(book: &Book, path: &str, changed: BTreeMap<String, String>) -> Result<String, String> {
+    let checked = files::check_writable(path, true, |_| true)?;
+    let (tmp, bytes) = files::write_beside(path, |tmp| {
+        if changed.is_empty() {
+            return fs::write(tmp, book.bytes()).map_err(|e| e.to_string());
+        }
+        rewrite(book.bytes(), changed, tmp).map_err(|e| e.to_string())
+    })?;
+    files::replace(&tmp, path, checked)?;
+    Ok(content_hash(&bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +146,40 @@ mod tests {
         fs::write(path, "not a book").unwrap();
         assert!(Book::open(path).is_err());
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_copy_leaves_the_book_as_it_was() {
+        let at = |name: &str| std::env::temp_dir().join(name).to_str().unwrap().to_string();
+        let (path, to) = (at("folium-copy-from.epub"), at("folium-copy-to.epub"));
+        let original = fs::read(format!("{}/../fixtures/sample.epub", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        fs::write(&path, &original).unwrap();
+        fs::write(&to, "another book").unwrap();
+        let book = Book::open(&path).unwrap();
+
+        let hash = copy(&book, &to, BTreeMap::new()).unwrap();
+        assert_eq!((hash, fs::read(&to).unwrap()), (content_hash(&original), original.clone()));
+
+        let name = entries(&path)[1].0.clone();
+        let changed = BTreeMap::from([(name.clone(), "Mới".to_string())]);
+        let mut permissions = fs::metadata(&to).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&to, permissions.clone()).unwrap();
+        assert_eq!(copy(&book, &to, changed.clone()).unwrap_err(), files::REFUSED);
+        assert_eq!(fs::read(&to).unwrap(), original);
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&to, permissions).unwrap();
+
+        // The file it was read from may be gone or another one by now.
+        fs::write(&path, "written by another program").unwrap();
+        let hash = copy(&book, &to, changed).unwrap();
+        assert_eq!(hash, content_hash(&fs::read(&to).unwrap()));
+        assert_eq!(entries(&to)[1].2, "Mới".as_bytes());
+        assert_eq!(fs::read(&path).unwrap(), b"written by another program");
+        for file in [path, to] {
+            fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]

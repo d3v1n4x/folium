@@ -950,7 +950,7 @@ Depends on: 30, 31, 32. Files: `src/text/view.ts`, `src/text/merge.ts`, `src/mer
 one; all tests and the build pass; seen in the real app for all four types, with the tree and the formatted view up to date.
 **User test:** one `md` in two tabs: change different paragraphs, then the same line, saving both.
 
-## Slice 34: save as. State: todo
+## Slice 34: save as. State: verified
 Depends on: 28, 33. Files: `src/main.ts`, `src/commands.ts`, all `view.ts`, `src-tauri/src/lib.rs`, `src-tauri/src/db.rs`,
 `src-tauri/src/pdf.rs`, `src-tauri/src/epub.rs`.
 **Build:** SPEC "Saving", the Ctrl+Shift+S point.
@@ -959,6 +959,15 @@ Depends on: 28, 33. Files: `src/main.ts`, `src/commands.ts`, all `view.ts`, `src
 - Other tabs on the old file get nothing. Conflicts with the old file do not matter and are dropped.
 - `db.rs` looks highlights up by content or path and takes an equal content for a moved book: a copy must not take the highlights
   away from the original.
+
+**Notes:**
+- `Viewer.saveAs(path)` for every format; `writeAs` in `main.ts` (allowed types in `TYPES`). Rust: `save_pdf` has `to`, `Docs::save_as`
+  remembers the password for the new path, `copy_epub`, `copy_highlights`.
+- An EPUB copy is made from the book in memory, so it works when the old file is gone or was changed.
+- `db.rs`: a stored book with equal content counts as moved only if its old path no longer exists; a file's own entry wins over that of
+  an equal copy.
+- Choosing the tab's own file is an ordinary Ctrl+S.
+- Known limit: paths are compared as text, so another spelling of an open file (short name, mapped drive) is not recognized.
 
 **Done:** tests per type: the new file has the changes, the old one is byte for byte the same, an EPUB copy and its original both keep
 their highlights, a protected PDF stays protected, an open file is refused; all tests and the build pass; seen in the real app.

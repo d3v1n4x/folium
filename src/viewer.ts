@@ -47,6 +47,8 @@ export interface Viewer {
   readonly secret: boolean;
   /** Writes the unsaved changes; rejects with "changed" when another program wrote the file and `force` is off. */
   save(force: boolean): Promise<void>;
+  /** Writes the file with the unsaved changes to another one, also over an existing one, and goes on with that. */
+  saveAs(path: string): Promise<void>;
   /** What was changed differently here and in the file; to be settled with `resolve` before a save. */
   conflicts(): Promise<Conflict[]>;
   resolve(results: Result[]): Promise<void>;
@@ -85,8 +87,6 @@ export interface Editable extends Viewer {
   type(): void;
   /** Where a place noted before is now, after what was taken over since the last call. */
   follow(place: Place): Place;
-  /** Writes the text to another file, also over an existing one, and goes on with that. */
-  saveAs(path: string): Promise<void>;
   /** Replaces the current match of `find` and goes to the next one. */
   replace(text: string): void;
   /** Replaces every match that is left. */

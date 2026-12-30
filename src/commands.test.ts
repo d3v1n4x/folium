@@ -32,6 +32,7 @@ it("finds a command by its exact keys", () => {
   expect(press("KeyB", { ctrlKey: true })).toBe("bookmarks");
   expect(press("KeyP", { ctrlKey: true })).toBe("set or remove password");
   expect(press("KeyW", { ctrlKey: true, shiftKey: true })).toBe("close all tabs");
+  expect(press("KeyS", { ctrlKey: true, shiftKey: true })).toBe("save as");
   for (const old of ["F2", "Delete", "KeyU"]) expect(press(old)).toBeUndefined();
   for (const old of ["KeyD", "KeyG"]) expect(press(old, { ctrlKey: true })).toBeUndefined();
 });

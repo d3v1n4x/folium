@@ -403,7 +403,7 @@ export class TextView implements Editable {
     this.check(); // more may have been typed meanwhile
   }
 
-  /** From then on it is shown as a file of the new type. */
+  /** Shows it as a file of the new type from then on. */
   async saveAs(path: string) {
     const format = await formatOf(path);
     await this.doc.saveAs(this.editor.state, path);

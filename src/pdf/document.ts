@@ -168,28 +168,36 @@ export class PdfDocument extends TabDocument<Highlight> {
   /** Writes the changes; rejects with "changed" when another program wrote the file and `force` is off. */
   save(force: boolean) {
     return this.run(async () => {
-      if (!this.changed) return;
-      const { outline } = this.state;
-      const password = this.password.mine;
-      try {
-        await invoke("save_pdf", { id: this.id, force, outline: outline?.mine, password });
-      } catch (error) {
-        // Saving may have changed the document, though not the file.
-        await this.rebase(this.state, new Map()).then(() => this.onReload(false), () => {});
-        throw error;
-      }
-      this.state = { ...unchanged(), password: settled(password) };
-      this.touched.clear();
-      this.objects.clear();
-      this.onDirty();
-      if (!outline) return;
-      const pair = (written: Kept[], now: Kept[]) => written.forEach((entry, i) => {
-        if (!now[i]) return;
-        if (entry.key !== now[i].key) this.renamed.set(entry.key, now[i].key);
-        pair(entry.children, now[i].children);
-      });
-      pair(outline.mine, await this.savedOutline());
+      if (this.changed) await this.write(force, null);
     });
+  }
+
+  /** Writes the document with the changes to another file, also over an existing one, and goes on with that. */
+  saveAs(path: string) {
+    return this.run(() => this.write(true, path));
+  }
+
+  private async write(force: boolean, to: string | null) {
+    const { outline } = this.state;
+    const password = this.password.mine;
+    try {
+      await invoke("save_pdf", { id: this.id, force, to, outline: outline?.mine, password });
+    } catch (error) {
+      // Saving may have changed the document, though not the file.
+      await this.rebase(this.state, new Map()).then(() => this.onReload(false), () => {});
+      throw error;
+    }
+    this.state = { ...unchanged(), password: settled(password) };
+    this.touched.clear();
+    this.objects.clear();
+    this.onDirty();
+    if (!outline) return;
+    const pair = (written: Kept[], now: Kept[]) => written.forEach((entry, i) => {
+      if (!now[i]) return;
+      if (entry.key !== now[i].key) this.renamed.set(entry.key, now[i].key);
+      pair(entry.children, now[i].children);
+    });
+    pair(outline.mine, await this.savedOutline());
   }
 
   /** Takes over what another tab saved. */

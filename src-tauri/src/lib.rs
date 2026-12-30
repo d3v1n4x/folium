@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use db::{Corner, Db, Highlight, Place, Session};
+use db::{Corner, Db, Highlight, Original, Place, Session};
 use epub::Book;
 use pdf::{Docs, Edit, Incoming, Item, Line, Link, Listed, Mark, Pdf, PdfThread, Stamp};
 use serde::Serialize;
@@ -143,6 +143,17 @@ async fn save_epub(path: String, hash: String, force: bool, files: BTreeMap<Stri
         .map_err(|e| e.to_string())?
 }
 
+/// Writes a copy of an open book, with changed entries, and returns the content hash of the copy.
+#[tauri::command]
+async fn copy_epub(
+    books: State<'_, Books>,
+    id: u32,
+    path: String,
+    files: BTreeMap<String, String>,
+) -> Result<String, String> {
+    on_book(&books, id, move |book| epub::copy(&book, &path, files)).await?
+}
+
 type Books = Mutex<HashMap<u32, Book>>;
 
 #[derive(Serialize)]
@@ -232,6 +243,18 @@ fn save_highlights(db: State<Mutex<Db>>, hash: String, path: String, highlights:
     with_db(&db, |db| db.save_highlights(&hash, &path, &highlights))
 }
 
+/// The highlights of a copy just made of the book `from`.
+#[tauri::command]
+fn copy_highlights(
+    db: State<Mutex<Db>>,
+    from: Original,
+    hash: String,
+    path: String,
+    highlights: Vec<Highlight>,
+) -> Result<(), String> {
+    with_db(&db, |db| db.copy_highlights(&from, &hash, &path, &highlights))
+}
+
 #[tauri::command]
 async fn add_highlight(
     pdfs: State<'_, PdfThread>,
@@ -264,13 +287,14 @@ async fn passage_text(pdfs: State<'_, PdfThread>, id: u32, page: i32, quads: Vec
     .await
 }
 
-/// Writes the changes of a tab, with `outline` as the new table of contents. The file then has the password with this
-/// number, or none.
+/// Writes the changes of a tab, with `outline` as the new table of contents, to its file or to another one, which is its
+/// file from then on. The file then has the password with this number, or none.
 #[tauri::command]
 async fn save_pdf(
     pdfs: State<'_, PdfThread>,
     id: u32,
     force: bool,
+    to: Option<String>,
     outline: Option<Vec<Item>>,
     password: Option<usize>,
 ) -> Result<(), String> {
@@ -281,7 +305,10 @@ async fn save_pdf(
             pdf.set_outline(&items)?;
         }
         pdf.protect(password);
-        pdf.save(force)
+        match to {
+            Some(path) => docs.save_as(id, &path),
+            None => pdf.save(force),
+        }
     })
     .await
 }
@@ -526,11 +553,13 @@ pub fn run() {
             pdf_outline,
             page_find,
             save_epub,
+            copy_epub,
             open_text,
             open_picture,
             save_text,
             book_highlights,
-            save_highlights
+            save_highlights,
+            copy_highlights
         ])
         .setup(|app| {
             let dir = data_dir(app)?;

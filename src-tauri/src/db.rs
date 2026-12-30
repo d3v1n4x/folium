@@ -84,6 +84,14 @@ pub struct Highlight {
     pub note: String,
 }
 
+/// An EPUB with its highlights as they are stored.
+#[derive(Deserialize)]
+pub struct Original {
+    pub hash: String,
+    pub path: String,
+    pub highlights: Vec<Highlight>,
+}
+
 /// The top left corner of a popup, in CSS pixels of the window.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct Corner {
@@ -151,20 +159,23 @@ impl Db {
         Ok(Db(db))
     }
 
-    /// The stored book with this content, preferably at this path; otherwise the one at this path.
-    fn book(&self, hash: &str, path: &str) -> Result<Option<i64>> {
-        self.0
-            .query_row(
-                "SELECT id FROM books WHERE hash = ?1 OR path = ?2 COLLATE NOCASE
-                 ORDER BY hash = ?1 DESC, path = ?2 COLLATE NOCASE DESC, id DESC LIMIT 1",
-                [hash, path],
-                |r| r.get(0),
-            )
-            .optional()
+    /// The stored book of a file: with this content, at this path or gone from where it was; otherwise the one at this
+    /// path. Any other with this content is at another path, so this file is a copy of it: only `or_copied` returns that.
+    fn book(&self, hash: &str, path: &str, or_copied: bool) -> Result<Option<i64>> {
+        let books = self
+            .0
+            .prepare(
+                "SELECT id, path = ?2 COLLATE NOCASE, path FROM books WHERE hash = ?1 OR path = ?2 COLLATE NOCASE
+                 ORDER BY hash = ?1 DESC, path = ?2 COLLATE NOCASE DESC, id DESC",
+            )?
+            .query_map([hash, path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<(i64, bool, String)>>>()?;
+        let own = books.iter().find(|(_, here, at)| *here || !Path::new(at).exists());
+        Ok(own.or(books.first().filter(|_| or_copied)).map(|(id, ..)| *id))
     }
 
     pub fn highlights(&self, hash: &str, path: &str) -> Result<Vec<Highlight>> {
-        let Some(book) = self.book(hash, path)? else { return Ok(Vec::new()) };
+        let Some(book) = self.book(hash, path, true)? else { return Ok(Vec::new()) };
         self.0
             .prepare("SELECT cfi, text, note FROM highlights WHERE book = ?1 ORDER BY rowid")?
             .query_map([book], |r| Ok(Highlight { cfi: r.get(0)?, text: r.get(1)?, note: r.get(2)? }))?
@@ -173,9 +184,26 @@ impl Db {
 
     /// Replaces the highlights of a book and remembers its current content and path.
     pub fn save_highlights(&mut self, hash: &str, path: &str, highlights: &[Highlight]) -> Result<()> {
-        let found = self.book(hash, path)?;
+        let book = self.book(hash, path, false)?;
+        self.write_highlights(book, hash, path, highlights)
+    }
+
+    /// Stores the highlights of a copy that was made of the book `from`, which keeps its own.
+    pub fn copy_highlights(&mut self, from: &Original, hash: &str, path: &str, highlights: &[Highlight]) -> Result<()> {
+        // Even without highlights the original needs an entry of its own, or it would show those of the copy.
+        self.save_highlights(&from.hash, &from.path, &from.highlights)?;
+        // Another book that was at this path may have been moved: it can still be found by its content.
+        self.0.execute("UPDATE books SET path = '' WHERE path = ?2 COLLATE NOCASE AND hash <> ?1", [hash, path])?;
+        let book = self
+            .0
+            .query_row("SELECT id FROM books WHERE hash = ?1 AND path = ?2 COLLATE NOCASE", [hash, path], |r| r.get(0))
+            .optional()?;
+        self.write_highlights(book, hash, path, highlights)
+    }
+
+    fn write_highlights(&mut self, book: Option<i64>, hash: &str, path: &str, highlights: &[Highlight]) -> Result<()> {
         let tx = self.0.transaction()?;
-        let book = match found {
+        let book = match book {
             Some(id) => {
                 tx.execute("UPDATE books SET hash = ?2, path = ?3 WHERE id = ?1", params![id, hash, path])?;
                 id
@@ -433,6 +461,67 @@ mod tests {
         assert!(db.highlights(&one, "C:\\a.epub").unwrap().is_empty());
         drop(db);
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_copy_and_its_original_keep_their_own_highlights() {
+        let dir = std::env::temp_dir().join("folium-copy-highlights-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let at = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "").unwrap(); // only that it is there matters
+            path.to_str().unwrap().to_string()
+        };
+        let marks = |notes: &[&str]| -> Vec<Highlight> {
+            notes.iter().map(|n| Highlight { cfi: "c".into(), text: "t".into(), note: n.to_string() }).collect()
+        };
+        let (a, b, c) = (at("a.epub"), at("b.epub"), at("c.epub"));
+        let from = |hash: &str, path: &String, notes: &[&str]| Original {
+            hash: hash.into(),
+            path: path.clone(),
+            highlights: marks(notes),
+        };
+        let mut db = Db::open(&dir.join("test.db")).unwrap();
+
+        // Without highlights of its own the original does not show those of an equal copy.
+        db.copy_highlights(&from("h1", &a, &[]), "h1", &b, &marks(&["b"])).unwrap();
+        assert!(db.highlights("h1", &a).unwrap().is_empty());
+        assert_eq!(db.highlights("h1", &b).unwrap(), marks(&["b"]));
+
+        // Each goes its own way, also when they get equal again.
+        db.save_highlights("h1", &a, &marks(&["a"])).unwrap();
+        db.save_highlights("h2", &b, &marks(&["b2"])).unwrap();
+        db.save_highlights("h2", &a, &marks(&["a2"])).unwrap();
+        assert_eq!(db.highlights("h2", &a).unwrap(), marks(&["a2"]));
+        assert_eq!(db.highlights("h2", &b).unwrap(), marks(&["b2"]));
+
+        // Over a book that had highlights, twice, with another content and with the same.
+        for (hash, note) in [("h3", "c"), ("h3", "c2")] {
+            db.save_highlights("hc", &c, &marks(&["old"])).unwrap();
+            db.copy_highlights(&from("h2", &a, &["a2"]), hash, &c, &marks(&[note])).unwrap();
+            assert_eq!(db.highlights(hash, &c).unwrap(), marks(&[note]));
+        }
+        assert_eq!(db.highlights("h2", &a).unwrap(), marks(&["a2"]));
+        assert_eq!(db.highlights("hc", "D:\\moved.epub").unwrap(), marks(&["old"]), "the one that was there, moved");
+
+        // The original was renamed, and the copy gets its old name.
+        let renamed = at("renamed.epub");
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(db.highlights("h2", &renamed).unwrap(), marks(&["a2"]));
+        at("a.epub");
+        db.copy_highlights(&from("h2", &renamed, &["a2"]), "h2", &a, &marks(&["new"])).unwrap();
+        assert_eq!(db.highlights("h2", &renamed).unwrap(), marks(&["a2"]));
+        assert_eq!(db.highlights("h2", &a).unwrap(), marks(&["new"]));
+
+        // A copy made by another program shows them, but takes none away.
+        let other = at("other.epub");
+        db.save_highlights("h9", &b, &marks(&["b9"])).unwrap();
+        assert_eq!(db.highlights("h9", &other).unwrap(), marks(&["b9"]));
+        db.save_highlights("h9", &other, &marks(&["other"])).unwrap();
+        assert_eq!(db.highlights("h9", &b).unwrap(), marks(&["b9"]));
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -230,6 +230,10 @@ export class EpubView implements Book {
     return this.doc.save(force);
   }
 
+  saveAs(path: string) {
+    return this.doc.saveAs(path);
+  }
+
   conflicts() {
     return this.doc.conflicts();
   }
