@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (all slices are done).
+**Testing mode: full run** (slices 0 to 16 are done, 17 to 23 are to do).
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -16,7 +16,10 @@ Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
 In full run: one fresh subagent per slice, verify with a successful test run (earlier tests included), set
 `verified`, commit, move on. States: `todo`, `verified`, `done`, `blocked`, `fix in slice N`. A slice that fails the same
-way twice is `blocked`. The user tests after the last slice.
+way twice is `blocked`: record what was tried, set its unfinished changes aside on a branch, go on with slices that do not
+depend on it. The user tests after the last slice. The main session only coordinates: subagents read, code and test, and
+report just the status, the test command with its result line, and what later slices need (recorded here under the slice).
+`README.md` changes in the same slice as the behaviour. Test saving on copies.
 
 Chat with the user in casual Vietnamese. When revising something they already read, show only the change.
 
@@ -34,12 +37,12 @@ Chat with the user in casual Vietnamese. When revising something they already re
   - Patch `paginator.js` to force two columns: it otherwise drops to one in portrait (`@container (orientation: portrait)`)
     and in narrow containers (`divisor` line). Record the patch.
   - CSP must block scripts from books (`script-src 'self'`); its iframe sandbox does not.
-- **Storage:** SQLite in `%APPDATA%\folium`: session, per-file last position, settings (invert, snow), EPUB highlights.
+- **Storage:** SQLite in `%APPDATA%\folium`: session, per-file last position, settings (invert, theme), EPUB highlights.
   Session and settings save automatically; only document changes wait for Ctrl+S.
-- **Effects:** canvas + `requestAnimationFrame`, fully stopped when off, hidden or minimized.
+- **Matrix rain** (nothing open): canvas + `requestAnimationFrame`, fully stopped when off, hidden or minimized.
 - **Keys:** one keymap module; letter shortcuts match `event.code` (Vietnamese IME such as Unikey must not break them).
   Disable WebView2 browser accelerator keys and built-in zoom.
-- **Commands:** one command registry used by both the keymap and the Shift Shift palette.
+- **Commands:** one command registry used by both the keymap and the help (from slice 18).
 
 Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `panel`,
 `search`, `effects`),
@@ -414,3 +417,105 @@ selection, click on a link and on a highlight.
 - A grab prevents the default of its `mousedown`: `main.ts` relies on that to leave the text layer alone.
 - The wheel ending a grab also cancels its click, since the page moved under the pointer.
 **User test:** zoom in, drag the page around, select text, Ctrl+drag over text, Ctrl+G.
+
+---
+
+# Feedback round after slice 16
+Slices 17 to 23 run in this order, one at a time: nearly all of them change `src/main.ts`. Each is one task for one
+subagent. Notes of older slices about the palette, the weather, Ctrl+G and old keys describe history, not the target.
+
+## Slice 17: baseline, remove the weather, readable selection. State: todo
+Depends on: nothing. Files: `src/effects/`, `src/main.ts`, `src/styles.css`, `src-tauri/src/db.rs`, `src-tauri/src/lib.rs`.
+**Build:**
+- First measure the current release-profile build and record it here: time to the first drawn page (app start with a
+  restored PDF, opening a large PDF, opening an EPUB), time of a tab switch, and private memory of all processes with
+  several tabs. Describe the files and the method so that slices 22 and 23 can repeat it. For a large PDF generate one in a
+  temporary folder; do not commit it.
+- Delete the weather: `weather`, `drift`, `raindrop`, `snowflake`, their tests, CSS, session fields and the `effect`
+  command. Keep `effects/rain.ts` (Matrix). Old settings rows in an existing `folium.db` are ignored.
+- Delete `restart` with `Relaunch` and `relaunch` in Rust.
+- `::selection { color: transparent }` applies to the whole app and hides selected text in notes and inputs: limit it
+  to `.text`.
+
+**Done:** all tests and the build pass; an old database with weather settings still loads (test); seen in the real app:
+selected text readable in the note editor, a shown note and the search input, and PDF text selection unchanged.
+**User test:** select text while writing a note.
+
+## Slice 18: new keys, plain-text help, no palette. State: todo
+Depends on: 17. Files: `src/keymap.ts`, `src/commands.ts`, `src/palette.ts`, `src/panel.ts`, `src/shift.ts`, `src/main.ts`.
+**Build:** SPEC "Keys and help".
+- Delete Shift Shift (`shift.ts`), `openPalette`, `Chord`, `pick`, `chooseTab`, Left-goes-back in lists, rotate left and
+  their tests. `theme` keeps its list, opened with T.
+- Panel keys: E, D, B replace F2, Delete, Ctrl+D. The rename input must keep receiving these letters.
+- Help: built from the command registry plus a fixed list of mouse actions; filter with `matches`. It lists every
+  command, whatever is open. Ctrl+/ also works from inside an EPUB page and toggles.
+- Letters match `event.code`, as before, for Unikey.
+
+**Done:** a test that every command has a key, that no two share one, that none is F1 to F12, and that help lists them
+all; all tests and the build pass; every key pressed once in the real app in a PDF and an EPUB.
+**User test:** Ctrl+/ and type; go through the new keys with Unikey on.
+
+## Slice 19: type the page number. State: todo
+Depends on: 18. Files: `src/pdf/view.ts`, `src/palette.ts`, `src/main.ts`, `src/styles.css`.
+**Build:** SPEC "Reading and navigation", the counter point. Remove Ctrl+G and `openPageBox`. The counter has
+`pointer-events: none` today: only X takes the mouse. Keys typed there must not reach the keymap; scrolling must not
+overwrite a number being typed.
+**Done:** test for parsing and clamping; all tests and the build pass; seen in the real app: jump, Esc, click outside,
+too large, empty, then Alt+Left goes back.
+**User test:** click the number, type, Enter.
+
+## Slice 20: the highlight list. State: todo
+Depends on: 18. Files: `src/palette.ts`, `src/annotations.ts`, both `view.ts`, `src-tauri/src/pdf.rs`, `src/styles.css`.
+**Build:** SPEC "Highlights and notes", the Ctrl+L points.
+- `Pdf::list` extracts the text of every page with highlights at once: list the highlights first and fetch the text only
+  for rows about to be seen. Create DOM rows only around the visible ones.
+- Delete the nearest-highlight rule (`gap`, `startCursor`, the distances) and the page and chapter labels.
+- D removes the row, keeps the cursor in place, and closes the panel after the last one.
+
+**Done:** tests for list order, lazily fetched text and delete then save and reopen; all tests and the build pass; seen in
+the real app with several hundred highlights in a PDF, and in an EPUB.
+**User test:** Ctrl+L, walk down past row 5, delete one, save, reopen.
+
+## Slice 21: ask when the file is already open. State: todo
+Depends on: 18. Files: `src/main.ts`, `src/tabs.ts`.
+**Build:** SPEC "Open files and session", the already-open point. Use `ask` and `Tabs.byRecency`; compare paths without
+case (`samePath`). Questions come one after another and files from Windows wait their turn.
+**Done:** tests for choosing the tab; all tests and the build pass; seen in the real app through the dialog path and
+through a second launch: open tab, new tab, Esc, a mix of open and new files.
+**User test:** open the same file twice, also by double-click.
+
+## Slice 22: no flash, sleeping tabs. State: todo
+Depends on: 21. Files: `src/main.ts`, `src/tabs.ts`, `src/viewer.ts`, both `view.ts`.
+**Build:** SPEC "Open files and session", the switching and sleep points.
+- Cause of the flash: `show()` unmounts the old view, which drops its bitmaps, before the new one has drawn. A view
+  reports when its first visible page is drawn; only then is the old one removed. The new one lays out at full size while
+  hidden. With quick successive switches only the last tab appears; a file that fails to open leaves the old tab there.
+- Sleep reuses `discard`; the jump history stays with the tab. A tab waking up goes through the same switch.
+- Tabs on one path share a document: save before sleeping only when no other awake tab holds it.
+- The automatic save never forces: `changed`, locked and read-only keep the tab awake, with one toast until the next
+  successful save. An edit or manual save during it must not be lost.
+- Dev builds can shorten the 5 minutes for tests.
+
+**Done:** tests for which tabs sleep and when; all tests and the build pass; frames captured while switching PDF to PDF, PDF
+to EPUB and back show no blank one; dirty tab saved then asleep; locked file: awake, changes kept, later saved; memory
+before and after sleep recorded here.
+**User test:** Ctrl+Tab back and forth; leave a tab with a new highlight for over 5 minutes, return to it.
+
+## Slice 23: faster opening, less memory, final build. State: todo
+Depends on: 17 to 22. Files: `src/pdf/view.ts`, `src/epub/view.ts`, `src/main.ts`, `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`.
+**Build:** each point is measured with the method of slice 17 and dropped if it does not help.
+- `add()` queues text, links and marks of up to five pages on the single PDF thread before the first bitmap: render the
+  visible page first.
+- `open_pdf` loads every page for its size and hashes the whole file before answering.
+- An EPUB is read twice from disk (`read_file`, `book_highlights`) and hashed.
+- `openPaths` loads every file before showing the first: show the first at once, the others start asleep. A broken file
+  still ends in a toast and no tab.
+- App start: what runs before the first page, and the window's background colour until then.
+- `texts` and `links` keep every page ever seen: drop far ones, except where a selection needs them.
+- Remove dead code, unused dependencies and unused CSS. A command found useless is proposed to the user, not removed.
+- Check that the docs match the app. Release build copied to `release/folium.exe` (if it is open, rename the old one to
+  `folium.old.exe` first).
+
+**Done:** all tests and the build pass; numbers before and after recorded here, none worse; seen in the real app: fast
+scrolling, selection across pages, search, saving in both formats.
+**User test:** start the app, open a big PDF and a big EPUB.
