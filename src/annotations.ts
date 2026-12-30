@@ -1,24 +1,10 @@
-/** What highlights look like outside their page, the same for PDF and EPUB. */
+/** A row of the highlight list, the same for PDF and EPUB. */
 export interface Row {
-  /** Page or chapter. */
-  where: string;
-  text: string;
+  /** The highlighted text, looked up when the row is about to be seen. */
+  text: () => string | Promise<string>;
   note: string;
   go: () => void;
-}
-export interface Highlights { rows: Row[]; start: number }
-
-/** How far apart two stretches of a document are; 0 when they touch. */
-export const gap = (from: number, to: number, viewFrom: number, viewTo: number) =>
-  Math.max(0, from - viewTo, viewFrom - to);
-
-/**
- * Where the list's cursor starts: on the selected highlight, otherwise on the nearest to what is on screen.
- * `distances[i]` is how far row i is from it, before or after; of equally near rows the first wins.
- */
-export function startCursor(selected: number, distances: number[]): number {
-  if (selected >= 0) return selected;
-  return Math.max(0, distances.indexOf(Math.min(...distances)));
+  remove: () => void;
 }
 
 let tip: HTMLDivElement | undefined;

@@ -1,4 +1,7 @@
-export interface Item { label: string; hint?: string; detail?: string; run: () => void }
+import type { Row } from "./annotations";
+import { keyId } from "./keymap";
+
+export interface Item { label: string; hint?: string; run: () => void }
 
 /** Every word of the query must occur somewhere in the text, in any case. */
 export function matches(query: string, text: string): boolean {
@@ -84,11 +87,6 @@ function list(parent: HTMLElement) {
         const hint = document.createElement("small");
         hint.textContent = item.hint ?? "";
         row.append(label, hint);
-        if (item.detail) {
-          const detail = document.createElement("p");
-          detail.textContent = item.detail;
-          row.append(detail);
-        }
         row.addEventListener("click", () => run(item));
         return row;
       }));
@@ -169,23 +167,67 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
   el.focus();
 }
 
-/** A list walked with Up/Down and picked with Enter or a click; Esc closes it. */
-export function openList(items: Item[], start: number, onClose: () => void) {
+/** Height of a row of the highlight list, in pixels, and how many show at once. */
+const ROW = 46;
+const SHOWN = 5;
+
+/** The highlights, walked with Up/Down; Enter or a click jumps, D deletes, Esc closes. */
+export function openList(rows: Row[], onClose: () => void) {
   const el = frame(onClose);
   el.classList.add("marks");
-  const rows = list(el);
-  rows.show(items, start);
+  el.style.setProperty("--row", `${ROW}px`);
+  const view = document.createElement("div");
+  const all = document.createElement("ul"); // as tall as every row, holding only those around the visible ones
+  view.append(all);
+  el.append(view);
+  let selected = 0;
+
+  const draw = () => {
+    view.style.height = `${Math.min(rows.length, SHOWN) * ROW}px`;
+    all.style.height = `${rows.length * ROW}px`;
+    const first = Math.max(0, Math.floor(view.scrollTop / ROW) - SHOWN);
+    all.replaceChildren(...rows.slice(first, first + 3 * SHOWN).map((row, k) => {
+      const i = first + k;
+      const li = document.createElement("li");
+      li.style.top = `${i * ROW}px`;
+      li.classList.toggle("selected", i === selected);
+      const text = document.createElement("span");
+      void Promise.resolve(row.text()).then((found) => (text.textContent = found));
+      li.append(text);
+      if (row.note) li.append(Object.assign(document.createElement("small"), { textContent: row.note.replace(/\s+/g, " ") }));
+      li.addEventListener("click", () => go(i));
+      return li;
+    }));
+  };
+  const select = (i: number) => {
+    selected = (i + rows.length) % rows.length;
+    const top = selected * ROW;
+    view.scrollTop = Math.max(top - (SHOWN - 1) * ROW, Math.min(view.scrollTop, top));
+    draw();
+  };
+  const go = (i: number) => {
+    closeBox();
+    rows[i].go();
+  };
+  const remove = () => {
+    rows.splice(selected, 1)[0].remove();
+    if (rows.length) select(Math.min(selected, rows.length - 1));
+    else closeBox();
+  };
+
+  view.addEventListener("scroll", draw);
   el.tabIndex = -1;
   el.addEventListener("keydown", (e) => {
     e.stopPropagation();
     e.preventDefault();
-    if (e.code === "ArrowDown") rows.move(1);
-    else if (e.code === "ArrowUp") rows.move(-1);
-    else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
+    if (e.code === "ArrowDown") select(selected + 1);
+    else if (e.code === "ArrowUp") select(selected - 1);
+    else if (e.code === "Enter" || e.code === "NumpadEnter") go(selected);
+    else if (keyId(e) === "KeyD" && !e.repeat) remove();
     else if (e.code === "Escape") closeBox();
   });
+  draw();
   el.focus();
-  el.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 }
 
 /** Asks one of the choices; null when cancelled with Esc. */

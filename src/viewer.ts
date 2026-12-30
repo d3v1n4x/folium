@@ -1,4 +1,4 @@
-import type { Highlights } from "./annotations";
+import type { Row } from "./annotations";
 import type { Entry } from "./bookmarks";
 
 /** Where a file is being read. `x` is the horizontal scroll as a fraction of the content width. */
@@ -37,7 +37,8 @@ export interface Viewer {
   highlight(withNote: boolean): void;
   editNote(): void;
   deleteSelected(): void;
-  highlights(): Promise<Highlights>;
+  /** Every highlight in reading order. */
+  highlights(): Promise<Row[]>;
   /** The table of contents, and the entry of the section being read. */
   outline(): Promise<{ tree: Entry[]; current: Entry | null }>;
   /** Takes over an edited tree; it is written on save. */

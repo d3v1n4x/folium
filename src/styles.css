@@ -79,11 +79,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
 .box ul:first-child { border-top: 0; }
-/* A highlight: its text and where it is, then its note. */
-.box.marks li { flex-wrap: wrap; row-gap: 2px; }
-.box.marks li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.box.marks li small { flex: none; max-width: 35%; }
-.box.marks li p { width: 100%; padding: 0 0 0 12px; border: 0; opacity: 0.6; overflow: hidden; text-overflow: ellipsis; }
+/* Five rows of highlights, each its text and under it the note; `openList` sets the heights and draws the rows near. */
+.box.marks > div { overflow: auto; scrollbar-width: thin; }
+.box.marks ul { position: relative; max-height: none; overflow: hidden; }
+.box.marks li {
+  position: absolute; left: 0; right: 0; box-sizing: border-box; height: var(--row);
+  flex-direction: column; justify-content: center; gap: 2px;
+}
+.box.marks li > * { flex: none; overflow: hidden; text-overflow: ellipsis; }
+.box.marks li small { padding-left: 12px; }
 
 .box.find { display: flex; align-items: center; top: 8px; left: auto; right: 16px; transform: none; width: 320px; }
 .box.find span { padding-right: 12px; white-space: nowrap; }

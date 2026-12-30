@@ -6,7 +6,7 @@ pub mod pdf;
 pub mod window;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::Path,
     sync::{
         Mutex,
@@ -70,6 +70,14 @@ async fn page_marks(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Ve
 #[tauri::command]
 async fn highlight_list(pdfs: State<'_, PdfThread>, id: u32) -> Result<Vec<Listed>, String> {
     on_pdf_thread(&pdfs, move |docs| docs.get(&id).ok_or("closed")?.list().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn highlight_texts(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<HashMap<i32, String>, String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        docs.get(&id).ok_or("closed")?.highlight_texts(page).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -314,6 +322,7 @@ pub fn run() {
             open_link,
             read_file,
             highlight_list,
+            highlight_texts,
             pdf_outline,
             set_outline,
             page_find,

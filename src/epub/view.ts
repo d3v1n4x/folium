@@ -5,13 +5,13 @@ import { Overlayer } from "../../vendor/foliate-js/overlayer.js";
 import "../../vendor/foliate-js/paginator.js";
 import { BlobReader, BlobWriter, configure, TextWriter, ZipReader } from "../../vendor/foliate-js/vendor/zip.js";
 import { showAddress } from "../address";
-import { gap, type Highlights, hidePreview, showPreview, startCursor } from "../annotations";
+import { hidePreview, type Row, showPreview } from "../annotations";
 import { type Entry, flatten } from "../bookmarks";
 import { History } from "../history";
 import { openEditor, openNote } from "../palette";
 import { findAll, Search } from "../search";
 import type { Place, Viewer } from "../viewer";
-import { type Docs, entryAt, sectionDoc, textRange, textRects } from "./marks";
+import { type Docs, entryAt, inOrder, sectionDoc, textRange, textRects } from "./marks";
 import { anchoredChapters, stepsTo, tocFiles } from "./toc";
 import { hasDrm, scalable, scalableMarkup } from "./book";
 
@@ -360,42 +360,6 @@ export class EpubView implements Viewer {
     }
   }
 
-  /** How far each highlight is from the two pages on screen, in characters. */
-  private async distances(marks: Mark[]): Promise<number[]> {
-    if (!this.cfi) return marks.map(() => 0);
-    const spot = (cfi: string) => this.book.resolveCFI(cfi);
-    const view = spot(this.cfi);
-    const spots = marks.map(({ cfi }) => spot(cfi));
-    const all = [view, ...spots].map((s) => s.index);
-    const lowest = Math.min(...all);
-    // Characters from the start of the lowest section involved to the start of each one.
-    const starts = new Map<number, number>();
-    for (let i = lowest, total = 0; i <= Math.max(...all); i++) {
-      starts.set(i, total);
-      const doc = await sectionDoc(this.book, this.docs, i).catch(() => null);
-      total += doc?.querySelector("body")?.textContent?.length ?? 0;
-    }
-    const span = async ({ index, anchor }: Anchor): Promise<[number, number]> => {
-      const doc = await sectionDoc(this.book, this.docs, index);
-      const range = (anchor as (doc: Document) => Range)(doc);
-      const before = doc.createRange();
-      before.selectNodeContents(doc.querySelector("body") ?? doc.documentElement);
-      const to = (node: Node, offset: number) => {
-        before.setEnd(node, offset);
-        return starts.get(index)! + before.toString().length;
-      };
-      return [to(range.startContainer, range.startOffset), to(range.endContainer, range.endOffset)];
-    };
-    const [from, to] = await span(view);
-    return Promise.all(spots.map(async (s) => {
-      try {
-        return gap(...(await span(s)), from, to);
-      } catch {
-        return Infinity; // the text it pointed at is gone
-      }
-    }));
-  }
-
   highlight(withNote: boolean) {
     const page = this.page;
     const selection = page?.doc.getSelection();
@@ -424,25 +388,25 @@ export class EpubView implements Viewer {
   }
 
   deleteSelected() {
-    const i = this.shared.marks.findIndex((m) => m.id === this.selected);
+    if (this.selected !== undefined) this.remove(this.selected);
+  }
+
+  private remove(id: number) {
+    const i = this.shared.marks.findIndex((m) => m.id === id);
     if (i < 0) return;
-    this.selected = undefined;
+    if (this.selected === id) this.selected = undefined;
     hidePreview();
     this.shared.marks.splice(i, 1);
     this.changed();
   }
 
-  async highlights(): Promise<Highlights> {
-    const marks = [...this.shared.marks].sort((a, b) => CFI.compare(a.cfi, b.cfi));
-    const { tree } = await this.outline();
-    const rows = await Promise.all(marks.map(async (mark) => ({
-      where: (await entryAt(this.book, tree, mark.cfi, this.docs))?.title ?? "",
-      text: mark.text,
-      note: mark.note,
-      go: () => this.jump(this.book.resolveCFI(mark.cfi)),
-    })));
-    const selected = marks.findIndex((m) => m.id === this.selected);
-    return { rows, start: startCursor(selected, await this.distances(marks)) };
+  async highlights(): Promise<Row[]> {
+    return inOrder(this.shared.marks).map(({ id, cfi, text, note }) => ({
+      text: () => text,
+      note,
+      go: () => this.jump(this.book.resolveCFI(cfi)),
+      remove: () => this.remove(id),
+    }));
   }
 
   private changed() {

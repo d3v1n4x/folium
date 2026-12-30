@@ -516,7 +516,7 @@ too large, empty, then Alt+Left goes back.
 
 **User test:** click the number, type, Enter.
 
-## Slice 20: the highlight list. State: todo
+## Slice 20: the highlight list. State: verified
 Depends on: 18. Files: `src/palette.ts`, `src/annotations.ts`, both `view.ts`, `src-tauri/src/pdf.rs`, `src/styles.css`.
 **Build:** SPEC "Highlights and notes", the Ctrl+L points.
 - `Pdf::list` extracts the text of every page with highlights at once: list the highlights first and fetch the text only
@@ -526,6 +526,16 @@ Depends on: 18. Files: `src/palette.ts`, `src/annotations.ts`, both `view.ts`, `
 
 **Done:** tests for list order, lazily fetched text and delete then save and reopen; all tests and the build pass; seen in
 the real app with several hundred highlights in a PDF, and in an EPUB.
+**Notes:**
+- `Viewer.highlights()` returns `Row[]` in reading order: `text()` is looked up when the row is drawn, `go()` jumps,
+  `remove()` deletes. `openList` draws at most 15 rows of a fixed 46 px (`ROW`), so a row without a note is as high as
+  one with; with fewer than five highlights the panel is lower.
+- PDF: `highlight_list` gives places and notes, `highlight_texts` the texts of one page, kept while the list is open.
+  Highlights on one line are now sorted from left to right too.
+- A held D deletes only one row. Up on the first row goes to the last, as in the other lists.
+- Measured with 600 highlights on 300 of the 500 pages of `large.pdf`: about 15 ms from the key to the list, with the
+  texts of 8 pages fetched.
+
 **User test:** Ctrl+L, walk down past row 5, delete one, save, reopen.
 
 ## Slice 21: ask when the file is already open. State: todo

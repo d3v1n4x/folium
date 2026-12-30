@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { helpLines } from "./commands";
-import { answered, ask, closeBox, matches, openChoice, openHelp } from "./palette";
+import { answered, ask, closeBox, matches, openChoice, openHelp, openList } from "./palette";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = () => {}; // jsdom has none
@@ -77,4 +77,53 @@ it("lets others wait for a question to be answered", async () => {
   closeBox();
   await waiting;
   expect(free).toBe(true);
+});
+
+/** `count` highlights, the texts asked for and what was done to them. */
+function marks(count: number) {
+  const log = { asked: new Set<number>(), gone: [] as number[], removed: [] as number[], closed: vi.fn() };
+  openList(Array.from({ length: count }, (_, i) => ({
+    text: async () => (log.asked.add(i), `text ${i}`),
+    note: i % 2 ? `note\n${i}` : "",
+    go: () => log.gone.push(i),
+    remove: () => log.removed.push(i),
+  })), log.closed);
+  return log;
+}
+const selected = async () => {
+  await Promise.resolve(); // the texts arrive
+  return document.querySelector(".box li.selected")?.textContent;
+};
+const times = (n: number, code: string) => {
+  for (let i = 0; i < n; i++) press(code);
+};
+
+it("starts the highlight list on the first row, with only the rows and texts around the visible ones", async () => {
+  const log = marks(500);
+  expect(await selected()).toBe("text 0");
+  expect(rows().length).toBeLessThan(20);
+  times(7, "ArrowDown");
+  expect(await selected()).toBe("text 7note 7");
+  expect(rows().length).toBeLessThan(20);
+  expect(Math.max(...log.asked)).toBeLessThan(30);
+  press("Enter");
+  expect(log.gone).toEqual([7]);
+  expect(document.querySelector(".box")).toBeNull();
+});
+
+it("deletes with D, keeping the cursor in place, and closes after the last one", async () => {
+  const log = marks(3);
+  press("ArrowDown");
+  press("KeyD", { key: "đ" });
+  press("KeyD", { repeat: true });
+  press("KeyD", { ctrlKey: true });
+  expect(log.removed).toEqual([1]);
+  expect(await selected()).toBe("text 2");
+  press("KeyD"); // the last row: the cursor goes to the one before
+  expect(await selected()).toBe("text 0");
+  expect(log.closed).not.toHaveBeenCalled();
+  press("KeyD");
+  expect(log.removed).toEqual([1, 2, 0]);
+  expect(log.closed).toHaveBeenCalledOnce();
+  expect(document.querySelector(".box")).toBeNull();
 });

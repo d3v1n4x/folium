@@ -249,16 +249,10 @@ async function highlightList() {
   const view = shown;
   if (!view) return;
   try {
-    const { rows, start } = await view.highlights();
+    const rows = await view.highlights();
     if (shown !== view || modal()) return;
     if (!rows.length) return toast("No highlights");
-    const items = rows.map(({ where, text, note, go }) => ({
-      label: text,
-      hint: where,
-      detail: note.replace(/\s+/g, " "),
-      run: go,
-    }));
-    openList(items, start, focusContent);
+    openList(rows, focusContent);
   } catch (error) {
     toast(String(error));
   }

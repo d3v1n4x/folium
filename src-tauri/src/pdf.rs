@@ -52,7 +52,6 @@ pub struct Listed {
     pub page: i32,
     pub id: i32,
     pub rect: [f32; 4],
-    pub text: String,
     pub note: String,
 }
 
@@ -166,22 +165,22 @@ impl Pdf {
     pub fn list(&self) -> Result<Vec<Listed>, mupdf::Error> {
         let mut list = Vec::new();
         for page in 0..self.doc.page_count()? {
-            let marks = self.marks(page)?;
-            if marks.is_empty() {
-                continue;
-            }
-            let lines = self.text(page)?;
             let from = list.len();
-            list.extend(marks.into_iter().map(|m| Listed {
+            list.extend(self.marks(page)?.into_iter().map(|m| Listed {
                 page,
                 id: m.id,
                 rect: bounds(&m.quads),
-                text: covered(&lines, &m.quads),
                 note: m.note,
             }));
-            list[from..].sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+            list[from..].sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]).then(a.rect[0].total_cmp(&b.rect[0])));
         }
         Ok(list)
+    }
+
+    /// The highlighted text of each highlight of a page, by its id.
+    pub fn highlight_texts(&self, page: i32) -> Result<HashMap<i32, String>, mupdf::Error> {
+        let lines = self.text(page)?;
+        Ok(self.marks(page)?.into_iter().map(|m| (m.id, covered(&lines, &m.quads))).collect())
     }
 
     pub fn highlight(&mut self, page: i32, quads: &[[f32; 6]], note: &str) -> Result<(), mupdf::Error> {
@@ -468,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_highlights_in_reading_order_with_their_text() {
+    fn lists_highlights_in_reading_order_and_deletes_one() {
         let path = copy("list");
         let mut pdf = Pdf::open(&path).unwrap();
         let lines = pdf.text(0).unwrap();
@@ -477,11 +476,22 @@ mod tests {
             [a[0], a[1], b[2], b[3], a[4], a[5]]
         };
         pdf.highlight(0, &[whole(&lines[1])], "hai").unwrap();
-        pdf.highlight(0, &[whole(&lines[0])], "").unwrap();
-        let list = pdf.list().unwrap();
+        // On one line, the right one made first.
+        pdf.highlight(0, &[lines[0].quads[3]], "").unwrap();
+        pdf.highlight(0, &[lines[0].quads[0]], "").unwrap();
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(list.iter().map(|m| m.text.clone()).collect::<Vec<_>>(), [words(&lines[0].text), words(&lines[1].text)]);
-        assert_eq!((list[1].page, list[1].note.as_str()), (0, "hai"));
+        let letter = |i: usize| words(&lines[0].text.chars().nth(i).unwrap().to_string());
+        let texts = |pdf: &Pdf| {
+            let texts = pdf.highlight_texts(0).unwrap();
+            pdf.list().unwrap().iter().map(|m| texts[&m.id].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&pdf), [letter(0), letter(3), words(&lines[1].text)]);
+        let list = pdf.list().unwrap();
+        assert_eq!((list[2].page, list[2].note.as_str()), (0, "hai"));
+
+        pdf.delete(0, list[1].id).unwrap();
+        pdf.save(false).unwrap();
+        assert_eq!(texts(&Pdf::open(&path).unwrap()), [letter(0), words(&lines[1].text)]);
         fs::remove_file(path).unwrap();
     }
 

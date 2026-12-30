@@ -1,5 +1,9 @@
 import type { EPUB } from "../../vendor/foliate-js/epub.js";
+import * as CFI from "../../vendor/foliate-js/epubcfi.js";
 import { type Entry, flatten } from "../bookmarks";
+
+/** The highlights in reading order. */
+export const inOrder = <M extends { cfi: string }>(marks: M[]) => [...marks].sort((a, b) => CFI.compare(a.cfi, b.cfi));
 
 /** The same range with both ends on text, which is all a CFI can record; null when it holds only spaces. */
 export function textRange(range: Range): Range | null {

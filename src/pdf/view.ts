@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { showAddress } from "../address";
-import { gap, type Highlights, hidePreview, showPreview, startCursor } from "../annotations";
+import { hidePreview, type Row, showPreview } from "../annotations";
 import { type Entry, flatten } from "../bookmarks";
 import { History } from "../history";
 import { openEditor, openNote } from "../palette";
@@ -16,7 +16,7 @@ interface Link { rect: [number, number, number, number]; page: number; top: numb
 interface Mark { id: number; quads: Quad[]; note: string }
 /** `[left, top, right, bottom]` in points from the page's top left. */
 type Rect = [number, number, number, number];
-interface Listed { page: number; id: number; rect: Rect; text: string; note: string }
+interface Listed { page: number; id: number; rect: Rect; note: string }
 interface Match { page: number; quads: Quad[] }
 /** What the tabs on one document share: its highlights and whether they are saved. */
 interface Shared {
@@ -211,21 +211,25 @@ export class PdfView implements Viewer {
     }
   }
 
-  async highlights(): Promise<Highlights> {
+  async highlights(): Promise<Row[]> {
     const list = await invoke<Listed[]>("highlight_list", { id: this.doc.id });
-    const rows = list.map(({ page, text, note, rect }) => ({
-      where: `p. ${page + 1}`,
-      text: text.normalize("NFC"),
+    /** The texts of the pages looked at so far. */
+    const pages = new Map<number, Promise<Record<number, string>>>();
+    const textsOf = (page: number) => {
+      if (!pages.has(page)) {
+        pages.set(page, invoke<Record<number, string>>("highlight_texts", { id: this.doc.id, page }).catch((error) => {
+          if (!this.closed) this.onError(`Page ${page + 1}: ${error}`);
+          return {};
+        }));
+      }
+      return pages.get(page)!;
+    };
+    return list.map(({ page, id, rect, note }) => ({
+      text: async () => (await textsOf(page))[id]?.normalize("NFC") ?? "",
       note,
       go: () => this.reveal(page, rect),
+      remove: () => this.remove({ page, id }),
     }));
-    const selected = list.findIndex((m) => m.page === this.selected?.page && m.id === this.selected.id);
-    const top = this.el.scrollTop;
-    const distances = list.map(({ page, rect }) => {
-      const at = this.placeRect(page, rect);
-      return at ? gap(at.top, at.bottom, top, top + this.el.clientHeight) : 0;
-    });
-    return { rows, start: startCursor(selected, distances) };
   }
 
   /** Where a part of a page lies in the scrolled content. */
@@ -369,11 +373,13 @@ export class PdfView implements Viewer {
   }
 
   deleteSelected() {
-    const at = this.selected;
-    if (!at) return;
-    this.select(undefined);
+    if (this.selected) this.remove(this.selected);
+  }
+
+  private remove({ page, id }: { page: number; id: number }) {
+    if (this.selected?.page === page && this.selected.id === id) this.select(undefined);
     hidePreview();
-    void this.change(at.page, "delete_highlight", { mark: at.id });
+    void this.change(page, "delete_highlight", { mark: id });
   }
 
   private async change(page: number, command: string, args: Record<string, unknown>) {

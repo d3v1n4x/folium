@@ -8,7 +8,8 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
 - PDF with continuous scroll, the page grabbed and dragged with the mouse, the page number typed over to jump; EPUB
   always as two pages
 - No toolbar, menu or tab bar: every command has a key, and Ctrl+/ lists them all
-- Green highlights and notes (standard annotations in PDF, stored locally for EPUB)
+- Green highlights and notes (standard annotations in PDF, stored locally for EPUB), with a list to jump from or
+  delete in
 - Editable table of contents and bookmarks, written into the file
 - Search, dark/light theme following Windows, Matrix rain when nothing is open
 
