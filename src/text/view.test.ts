@@ -302,8 +302,9 @@ it("searches again in what it took over", async () => {
   let status = "";
   view.find("a", (text) => (status = text));
   await vi.waitFor(() => expect(status).toBe("1 / 2"));
+  view.findStep(1);
   await saveElsewhere(view, "a.txt", (text) => `a a\n${text}`);
-  await vi.waitFor(() => expect(status).toMatch(/ 4$/));
+  await vi.waitFor(() => expect(status).toBe("4 / 4")); // the current match stays the same one
   view.endFind();
   await saveElsewhere(view, "a.txt", (text) => `a a\n${text}`);
   expect(status).toMatch(/ 4$/);

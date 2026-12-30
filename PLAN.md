@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run.** Slices 0 to 23 are done; next are 24 to 35 ("Feedback round after slice 23").
+**Testing mode: full run.** Slices 0 to 23 are done; 24 to 35 are verified and wait for the user's test.
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -973,13 +973,22 @@ Depends on: 28, 33. Files: `src/main.ts`, `src/commands.ts`, all `view.ts`, `src
 their highlights, a protected PDF stays protected, an open file is refused; all tests and the build pass; seen in the real app.
 **User test:** save a PDF and an EPUB with changes under a new name, open both old and new.
 
-## Slice 35: measure, clean up, final build. State: todo
+## Slice 35: measure, clean up, final build. State: verified
 Depends on: 24 to 34.
 **Build:**
 - Repeat the measurements of slices 17 and 23 with the same files and method, and fix what got worse. Add: opening a 1 MB `md`
   and `json`, and memory with them.
 - Remove dead code, unused dependencies and unused CSS. Check that the docs match the app.
 - Release build copied to `release/folium.exe` (if it is open, rename the old one to `folium.old.exe` first).
+
+**Notes:**
+- Slice 23 (251a161, rebuilt) and slice 35 in turns, medians: start 942 / 935 ms; open `large.pdf` 251 / 250; `book.epub` 149 / 149;
+  medium-1 to large 95 / 94; large to medium-1 99 / 96; EPUB to medium-1 96 / 93; medium-1 to EPUB 46 / 47; first switch to
+  `medium-1.pdf` 101 / 90, to `book.epub` 161 / 162; memory with `large.pdf` 658 / 659 MB, five tabs 922 / 922 MB.
+- Since slice 24 a tab switch is timed from Enter in the tab list, before it was from releasing Ctrl.
+- Text files: `md` of 1.17 MB opens in 88 ms (200 MB in all), `json` of 1.05 MB in 228 ms, again 277 ms (234 MB). Nothing open: 165 MB.
+- Fixed: taking over another tab's save with Ctrl+F or Ctrl+H open could move the current match to another one.
+- Not checked: typing with Unikey, the conflict window's place after a restart, the final exe itself (never started by agents).
 
 **Done:** all tests and the build pass; numbers recorded here, none of the old ones worse than in slice 23; one pass in the real app over
 the user tests of slices 24 to 34.

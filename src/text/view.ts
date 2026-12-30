@@ -86,8 +86,8 @@ export class TextView implements Editable {
   private search?: Search<Match>;
   /** Over once every match is found. */
   private searched?: Promise<void>;
-  /** Searches again. */
-  private repeat = () => {};
+  /** Searches again, from a place in the text when it is given. */
+  private repeat = (_from?: number) => {};
 
   private constructor(format: Extension, private readonly onError: (message: string) => void) {
     this.extensions = [
@@ -431,9 +431,12 @@ export class TextView implements Editable {
     if (!change) return;
     const { doc } = this.editor.state;
     this.taken ??= { doc, changes: ChangeSet.empty(doc.length) };
-    this.editor.dispatch(change);
+    const match = this.search?.current;
+    const taking = this.editor.state.update(change);
+    this.editor.dispatch(taking);
     this.check();
-    if (this.search) this.repeat(); // the matches are others now
+    // The matches are others now, but the current one stays.
+    if (this.search) this.repeat(match && taking.changes.mapPos(match.from, 1));
   }
 
   async draft() {
@@ -453,11 +456,10 @@ export class TextView implements Editable {
     return linkAt(this.editor.state.sliceDoc(from, Math.min(line.to, at + 2000)), at - from);
   }
 
-  find(query: string, status: (text: string) => void) {
+  find(query: string, status: (text: string) => void, from = this.spot) {
     this.endFind();
-    this.repeat = () => this.find(query, status);
+    this.repeat = (at) => this.find(query, status, at);
     const { doc } = this.editor.state;
-    const from = this.spot;
     const find = finder(query);
     const search: Search<Match> = new Search<Match>({
       count: Math.ceil(doc.lines / UNIT),

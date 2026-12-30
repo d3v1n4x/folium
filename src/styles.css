@@ -166,7 +166,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .box.replace input:last-child { grid-column: 1 / -1; border-top: 1px solid var(--dim); }
 .box.replace input::placeholder { color: inherit; opacity: 0.5; }
 /* The table of contents: indented by depth, dragged to reorder. */
-.box.toc li { justify-content: flex-start; padding-left: calc(12px + var(--depth) * 18px); }
+.box.toc li { justify-content: flex-start; padding-left: calc(12px + var(--depth, 0) * 18px); }
 .box.toc li > span { overflow: hidden; text-overflow: ellipsis; }
 .box.toc li input { padding: 0; border-bottom: 1px solid; color: inherit; }
 .box.toc li.before { box-shadow: inset 0 2px 0 var(--fg); }
