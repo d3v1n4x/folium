@@ -120,6 +120,21 @@ impl Pdf {
         Ok(Some((page, top)))
     }
 
+    /// An entry that another tab took out of the table of contents: its object is still in the file.
+    fn unlinked(&self, item: &Item) -> Option<PdfObject> {
+        let entry = self.doc.new_indirect(item.id?, 0).ok()?;
+        entry.is_dict().ok()?.then_some(())?;
+        entry.get_dict("Title").ok()??;
+        entry.get_dict("Parent").ok()??;
+        (self.destination(&entry).ok()?.map(|(page, _)| page) == item.page).then_some(entry)
+    }
+
+    /// The height of a destination, `top` points below the top of its page; null when it cannot be told.
+    fn height(&self, page: &PdfObject, top: f32) -> Res<PdfObject> {
+        let ctm = page.page_ctm()?;
+        if top > 0.0 && ctm.d != 0.0 { self.doc.new_real((top - ctm.f) / ctm.d) } else { Ok(self.doc.new_null()) }
+    }
+
     /// Makes the table of contents what `items` describes.
     pub fn set_outline(&mut self, items: &[Item]) -> Result<(), String> {
         let mut objects = Objects::new();
@@ -164,16 +179,19 @@ impl Pdf {
     ) -> Res<i32> {
         let mut refs = Vec::with_capacity(items.len());
         for item in items {
-            let mut entry = match item.id.and_then(|id| objects.remove(&id)) {
+            let known = item.id.and_then(|id| objects.remove(&id));
+            let mut entry = match known.or_else(|| if titles.contains_key(&item.id) { None } else { self.unlinked(item) }) {
                 Some(entry) => entry,
                 None => {
                     let mut dict = self.doc.new_dict()?;
                     if let Some(page) = item.page {
                         let mut dest = self.doc.new_array()?;
-                        dest.array_push(self.doc.find_page(page)?)?;
+                        let page = self.doc.find_page(page)?;
+                        let height = self.height(&page, item.top)?;
+                        dest.array_push(page)?;
                         dest.array_push(self.doc.new_name("XYZ")?)?;
-                        for _ in 0..3 {
-                            dest.array_push(self.doc.new_null())?;
+                        for value in [self.doc.new_null(), height, self.doc.new_null()] {
+                            dest.array_push(value)?;
                         }
                         dict.dict_put("Dest", dest)?;
                     }
@@ -297,6 +315,45 @@ mod tests {
         pdf.set_outline(&[]).unwrap();
         pdf.save(false).unwrap();
         assert!(reopen().outline().unwrap().is_empty());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_entry_deleted_by_another_tab_can_be_kept() {
+        let path = std::env::temp_dir().join("folium-outline-kept.pdf");
+        let path = path.to_str().unwrap();
+        fs::write(path, fs::read(format!("{}/../fixtures/sample-links.pdf", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        let mut pdf = Pdf::open(path).unwrap();
+        let web = Item { title: "Trang web".into(), ..Item::default() };
+        pdf.set_outline(&[web, Item { top: 120.0, ..new("Giữa trang", 2) }]).unwrap();
+        let mut objects = Objects::new();
+        let items = pdf.walk(&mut objects).unwrap();
+        assert!((items[1].top - 120.0).abs() < 0.1, "a new entry leads to its height");
+        let action = pdf.doc.new_object_from_str("<</S/URI/URI(https://example.com)>>").unwrap();
+        objects.get_mut(&items[0].id.unwrap()).unwrap().dict_put("A", action).unwrap();
+        pdf.save(false).unwrap();
+
+        let mut pdf = Pdf::open(path).unwrap();
+        pdf.set_outline(&items[1..]).unwrap();
+        pdf.save(false).unwrap();
+        let mut pdf = Pdf::open(path).unwrap();
+        let mut kept = items.clone();
+        kept[0].title = "Đổi tên".into();
+        pdf.set_outline(&kept).unwrap();
+        pdf.save(false).unwrap();
+        let pdf = Pdf::open(path).unwrap();
+        let mut objects = Objects::new();
+        assert_eq!(pdf.walk(&mut objects).unwrap(), kept);
+        assert!(objects[&items[0].id.unwrap()].get_dict("A").unwrap().is_some(), "it still opens the page");
+
+        // Its number is another object now: made again from its page.
+        let mut pdf = Pdf::open(path).unwrap();
+        let stranger = Item { id: Some(1), ..items[1].clone() };
+        pdf.set_outline(&[stranger]).unwrap();
+        let made = pdf.outline().unwrap();
+        assert_ne!(made[0].id, Some(1));
+        assert_eq!((made[0].title.as_str(), made[0].page), ("Giữa trang", Some(2)));
+        assert!((made[0].top - 120.0).abs() < 0.1);
         fs::remove_file(path).unwrap();
     }
 }

@@ -24,7 +24,11 @@ interface Loadable { path: string; view?: unknown; left?: number }
 export const unused = <T extends Loadable>(tabs: T[], current: T | undefined, before: number) =>
   tabs.filter((tab) => tab !== current && tab.view !== undefined && tab.left! <= before);
 
-/** Whether another loaded tab is on the same file, and so holds the same unsaved changes. */
+/** Whether a tab has unsaved changes: in its view or, while it has none, in a draft. */
+export const unsaved = ({ view, draft }: { view?: { dirty: boolean }; draft?: number | null }) =>
+  view ? view.dirty : draft != null;
+
+/** Whether another loaded tab is on the same file. For an EPUB it then holds the same unsaved changes. */
 export const heldByAnother = <T extends Loadable>(tabs: T[], tab: T) =>
   tabs.some((other) => other !== tab && other.view !== undefined && samePath(other.path, tab.path));
 

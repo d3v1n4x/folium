@@ -4,39 +4,83 @@ mod outline;
 use std::{
     collections::HashMap,
     fs,
-    hash::{DefaultHasher, Hasher},
     io::Write,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
 };
 
 pub use outline::Item;
 
-use crate::files;
+use crate::{db::content_hash, files};
 
 use mupdf::{
     Colorspace, DestinationKind, Document, Matrix, Point, Quad, TextPageFlags,
     color::AnnotationColor,
     pdf::{PdfAnnotation, PdfAnnotationType, PdfDocument, PdfPage, PdfWriteOptions},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Upper bound for one rendered page, so a huge page or zoom cannot exhaust memory.
 const MAX_PIXELS: f32 = 32_000_000.0;
 
-/// A document held in memory, so no file handle keeps the file from being replaced.
+/// The document of one tab, held in memory, so no file handle keeps the file from being replaced.
 pub struct Pdf {
-    // Dropped before `bytes`, which it reads from.
+    // Dropped before `data`, which it reads from.
     doc: PdfDocument,
-    bytes: Vec<u8>,
+    data: Arc<Vec<u8>>,
     path: String,
-    /// Hash of the file, once `bytes` is no longer what it holds because a save could not replace it.
-    disk: Option<u64>,
+    /// What the file held when last read or written, shared by the tabs on it. `data` is ahead of it after a save that
+    /// could not replace the file.
+    file: Arc<Vec<u8>>,
     /// Width and height of every page, in points.
     pub pages: Vec<[f32; 2]>,
     pub dirty: bool,
-    /// Tabs that have it open.
-    pub refs: u32,
+    /// A tab has it; one loaded ahead still waits for its tab.
+    pub taken: bool,
+    /// What another tab saved, until `rebase` goes on from it.
+    next: Option<Box<Pdf>>,
+}
+
+/// A change of a tab to one highlight. `object` is its number in the file, none for a new one; without `note` it is
+/// deleted.
+#[derive(Deserialize)]
+pub struct Edit {
+    pub object: Option<i32>,
+    pub page: i32,
+    pub quads: Vec<[f32; 6]>,
+    pub note: Option<String>,
+}
+
+/// Tells later whether a file still starts with what it held before.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Stamp {
+    pub size: usize,
+    pub hash: String,
+}
+
+impl Stamp {
+    pub fn of(bytes: &[u8]) -> Stamp {
+        Stamp { size: bytes.len(), hash: content_hash(bytes) }
+    }
+}
+
+/// What the file holds, for a tab to merge its changes with.
+#[derive(Serialize)]
+pub struct Incoming {
+    pub pages: Vec<[f32; 2]>,
+    /// Those on the pages asked for.
+    pub marks: Vec<PageMark>,
+    pub outline: Vec<Item>,
+    /// What the tab started from was only appended to, so every object kept its number.
+    #[serde(rename = "sameObjects")]
+    pub same_objects: bool,
+}
+
+#[derive(Serialize)]
+pub struct PageMark {
+    pub page: i32,
+    #[serde(flatten)]
+    pub mark: Mark,
 }
 
 /// A highlight; `quads` as in `Line`.
@@ -84,12 +128,6 @@ fn bounds(quads: &[[f32; 6]]) -> [f32; 4] {
             ys.into_iter().fold(r[3], f32::max),
         ]
     })
-}
-
-fn hash(bytes: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(bytes);
-    hasher.finish()
 }
 
 fn load(bytes: &[u8]) -> Result<PdfDocument, mupdf::Error> {
@@ -141,13 +179,75 @@ pub fn openable(url: &str) -> bool {
 
 impl Pdf {
     pub fn open(path: &str) -> Result<Pdf, String> {
+        Pdf::load(path, Arc::new(fs::read(path).map_err(|e| e.to_string())?))
+    }
+
+    /// Opens a file for one more tab, sharing its bytes with those on it.
+    pub fn open_beside(path: &str, docs: &Docs) -> Result<Pdf, String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        let doc = load(&bytes).map_err(|e| e.to_string())?;
+        let twin = docs.values().find(|pdf| pdf.is_at(path) && *pdf.file == bytes);
+        Pdf::load(path, twin.map_or_else(|| Arc::new(bytes), |pdf| pdf.file.clone()))
+    }
+
+    fn load(path: &str, file: Arc<Vec<u8>>) -> Result<Pdf, String> {
+        let doc = load(&file).map_err(|e| e.to_string())?;
         if doc.needs_password().map_err(|e| e.to_string())? {
             return Err("Password-protected PDF: not supported".into());
         }
         let pages = page_sizes(&doc).map_err(|e| e.to_string())?;
-        Ok(Pdf { doc, bytes, path: path.into(), disk: None, pages, dirty: false, refs: 0 })
+        Ok(Pdf { doc, data: file.clone(), path: path.into(), file, pages, dirty: false, taken: false, next: None })
+    }
+
+    pub fn file(&self) -> Arc<Vec<u8>> {
+        self.file.clone()
+    }
+
+    /// Loads what the file holds after a save by another tab, for `rebase`. None when this tab has it already.
+    pub fn follow(&mut self, file: Arc<Vec<u8>>, pages: &[i32], outline: bool) -> Result<Option<Incoming>, String> {
+        if Arc::ptr_eq(&self.file, &file) || self.file == file {
+            return Ok(None);
+        }
+        let next = Pdf::load(&self.path, file)?;
+        let incoming = next.incoming(pages, outline, next.file.starts_with(&self.file))?;
+        self.next = Some(Box::new(next));
+        Ok(Some(incoming))
+    }
+
+    /// What the file holds, for a tab that wakes up with changes made when it was as `since` says.
+    pub fn wake(&self, since: &Stamp, pages: &[i32], outline: bool) -> Result<Incoming, String> {
+        let before = self.file.get(..since.size);
+        self.incoming(pages, outline, before.is_some_and(|before| content_hash(before) == since.hash))
+    }
+
+    fn incoming(&self, pages: &[i32], outline: bool, same_objects: bool) -> Result<Incoming, String> {
+        let mut marks = Vec::new();
+        for &page in pages.iter().filter(|&&page| (page as usize) < self.pages.len()) {
+            let found = self.marks(page).map_err(|e| e.to_string())?;
+            marks.extend(found.into_iter().map(|mark| PageMark { page, mark }));
+        }
+        let outline = if outline { self.outline()? } else { Vec::new() };
+        Ok(Incoming { pages: self.pages.clone(), marks, outline, same_objects })
+    }
+
+    /// Starts again from what the file holds, after `follow` from what that found, with only these changes on top.
+    /// Returns the object each one is now, none for a deleted highlight.
+    pub fn rebase(&mut self, edits: &[Edit]) -> Result<Vec<Option<i32>>, String> {
+        let mut next = match self.next.take() {
+            Some(next) => *next,
+            None => Pdf::load(&self.path, self.file.clone())?,
+        };
+        let mut objects = Vec::with_capacity(edits.len());
+        for Edit { object, page, quads, note } in edits {
+            objects.push(match (object, note) {
+                (Some(id), Some(note)) => next.set_note(*page, *id, note).map(|_| Some(*id))?,
+                (Some(id), None) => next.delete(*page, *id).map(|_| None)?,
+                (None, Some(note)) => Some(next.highlight(*page, quads, note).map_err(|e| e.to_string())?),
+                (None, None) => None,
+            });
+        }
+        next.taken = self.taken;
+        *self = next;
+        Ok(objects)
     }
 
     /// Whether `path` names the same file; Windows file names ignore case.
@@ -194,7 +294,13 @@ impl Pdf {
         Ok(self.marks(page)?.into_iter().map(|m| (m.id, covered(&lines, &m.quads))).collect())
     }
 
-    pub fn highlight(&mut self, page: i32, quads: &[[f32; 6]], note: &str) -> Result<(), mupdf::Error> {
+    /// The words under these quads.
+    pub fn passage(&self, page: i32, quads: &[[f32; 6]]) -> Result<String, mupdf::Error> {
+        Ok(covered(&self.text(page)?, quads))
+    }
+
+    /// Returns the object number of the new highlight.
+    pub fn highlight(&mut self, page: i32, quads: &[[f32; 6]], note: &str) -> Result<i32, mupdf::Error> {
         let mut page = self.doc.load_pdf_page(page)?;
         let origin = page.bounds()?;
         let quads: Vec<Quad> = quads
@@ -211,7 +317,7 @@ impl Pdf {
         }
         annot.update()?;
         self.dirty = true;
-        Ok(())
+        annot.xref()
     }
 
     pub fn set_note(&mut self, page: i32, id: i32, note: &str) -> Result<(), String> {
@@ -236,28 +342,24 @@ impl Pdf {
         if !self.dirty {
             return Ok(());
         }
-        let checked = files::check_writable(&self.path, force, |current| match self.disk {
-            Some(disk) => hash(current) == disk,
-            None => current == self.bytes,
-        })?;
+        let checked = files::check_writable(&self.path, force, |current| *current == **self.file)?;
         let (tmp, bytes) = files::write_beside(&self.path, |tmp| {
             let mut options = PdfWriteOptions::default();
             if self.doc.can_be_saved_incrementally() {
                 // An incremental save appends to what is already there.
-                fs::File::create(tmp).and_then(|mut f| f.write_all(&self.bytes)).map_err(|e| e.to_string())?;
+                fs::File::create(tmp).and_then(|mut f| f.write_all(&self.data)).map_err(|e| e.to_string())?;
                 options.set_incremental(true);
             }
             self.doc.save_with_options(tmp, options).map_err(|e| e.to_string())
         })?;
         // Saving changes the document's internal state, so continue from what was written.
-        let doc = load(&bytes).map_err(|e| e.to_string())?;
-        self.doc = doc;
-        let before = std::mem::replace(&mut self.bytes, bytes);
-        if let Err(e) = files::replace(&tmp, &self.path, checked) {
-            self.disk.get_or_insert_with(|| hash(&before));
-            return Err(e);
-        }
-        self.disk = None;
+        self.doc = load(&bytes).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+        self.data = Arc::new(bytes);
+        files::replace(&tmp, &self.path, checked)?;
+        self.file = self.data.clone();
         self.dirty = false;
         Ok(())
     }
@@ -533,6 +635,129 @@ mod tests {
         pdf.highlight(0, &[first_word(&pdf)], "").unwrap();
         pdf.save(false).unwrap();
         assert_eq!(Pdf::open(&path).unwrap().marks(0).unwrap().len(), 2);
+        fs::remove_file(path).unwrap();
+    }
+
+    fn edit(object: Option<i32>, quads: &[[f32; 6]], note: Option<&str>) -> Edit {
+        Edit { object, page: 0, quads: quads.into(), note: note.map(Into::into) }
+    }
+
+    /// The highlights of the first page as `number:note`.
+    fn notes(pdf: &Pdf) -> Vec<String> {
+        pdf.marks(0).unwrap().iter().map(|m| format!("{}:{}", m.id, m.note)).collect()
+    }
+
+    #[test]
+    fn a_tab_goes_on_from_what_another_one_saved() {
+        let path = copy("two-tabs");
+        let mut docs = Docs::new();
+        let word = |pdf: &Pdf, i: usize| pdf.text(0).unwrap()[0].quads[i];
+        for id in 0..2 {
+            let pdf = Pdf::open_beside(&path, &docs).unwrap();
+            docs.insert(id, pdf);
+        }
+        let (mut one, mut two) = (docs.remove(&0).unwrap(), docs.remove(&1).unwrap());
+        assert!(Arc::ptr_eq(&one.file, &two.file), "one copy of the bytes");
+        let quads = [word(&one, 0), word(&one, 3)];
+        let first = one.highlight(0, &quads[..1], "one").unwrap();
+        assert_eq!(two.highlight(0, &quads[1..], "two").unwrap(), first, "both use the next free number");
+        assert_eq!(two.marks(0).unwrap().len(), 1, "nothing is seen before a save");
+        one.save(false).unwrap();
+
+        let incoming = two.follow(one.file(), &[0], false).unwrap().unwrap();
+        assert!(incoming.same_objects);
+        assert_eq!((incoming.marks.len(), incoming.marks[0].mark.id), (1, first));
+        assert_eq!(notes(&two), [format!("{first}:two")], "until it goes on from there");
+        let ids = two.rebase(&[edit(None, &quads[1..], Some("two")), edit(Some(first), &[], Some("changed"))]).unwrap();
+        assert_ne!(ids[0], Some(first));
+        assert_eq!(notes(&two), [format!("{first}:changed"), format!("{}:two", ids[0].unwrap())]);
+        assert!(two.dirty && Arc::ptr_eq(&one.file, &two.file));
+        assert!(two.follow(one.file(), &[0], false).unwrap().is_none(), "nothing new");
+        two.save(false).unwrap();
+        assert_eq!(notes(&Pdf::open(&path).unwrap()), notes(&two));
+
+        // The first one has no changes left and takes over a deletion.
+        two.delete(0, first).unwrap();
+        two.save(false).unwrap();
+        one.follow(two.file(), &[], true).unwrap().unwrap();
+        assert_eq!(one.rebase(&[]).unwrap(), []);
+        assert_eq!(notes(&one), notes(&two));
+        assert!(!one.dirty);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn saving_keeps_the_object_numbers() {
+        for full in [false, true] {
+            let path = copy(if full { "numbers-full" } else { "numbers" });
+            if full {
+                // A file without a usable cross-reference table is repaired and cannot be appended to.
+                let text = fs::read(&path).unwrap();
+                let at = text.windows(9).rposition(|w| w == b"startxref").unwrap();
+                fs::write(&path, &text[..at]).unwrap();
+            }
+            let mut pdf = Pdf::open(&path).unwrap();
+            assert_eq!(pdf.doc.can_be_saved_incrementally(), !full);
+            let quad = first_word(&pdf);
+            let ids = ["a", "b", "c"].map(|note| pdf.highlight(0, &[quad], note).unwrap());
+            pdf.set_outline(&[Item { title: "x".into(), page: Some(0), ..Item::default() }]).unwrap();
+            let entry = pdf.outline().unwrap()[0].id;
+            pdf.delete(0, ids[1]).unwrap();
+            pdf.save(false).unwrap();
+            let mut pdf = Pdf::open(&path).unwrap();
+            assert_eq!(notes(&pdf), [format!("{}:a", ids[0]), format!("{}:c", ids[2])]);
+            assert_eq!(pdf.outline().unwrap()[0].id, entry);
+            pdf.set_note(0, ids[2], "d").unwrap();
+            pdf.save(false).unwrap();
+            assert_eq!(notes(&Pdf::open(&path).unwrap()), [format!("{}:a", ids[0]), format!("{}:d", ids[2])]);
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_waking_tab_knows_whether_the_file_was_only_appended_to() {
+        let path = copy("stamp");
+        let mut pdf = Pdf::open(&path).unwrap();
+        let stamp = Stamp::of(&pdf.file());
+        assert!(pdf.wake(&stamp, &[0], true).unwrap().same_objects);
+        pdf.highlight(0, &[first_word(&pdf)], "new").unwrap();
+        pdf.save(false).unwrap();
+        let incoming = Pdf::open(&path).unwrap().wake(&stamp, &[0, 99], true).unwrap();
+        assert!(incoming.same_objects);
+        assert_eq!(incoming.marks.len(), 1, "a page that is gone has none");
+        let other = Pdf::open(&fixture("sample-one-page.pdf")).unwrap();
+        assert!(!other.wake(&stamp, &[0], true).unwrap().same_objects);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_refused_save_can_be_undone_by_rebasing() {
+        let path = copy("refused-rebase");
+        let mut pdf = Pdf::open(&path).unwrap();
+        let quad = first_word(&pdf);
+        pdf.highlight(0, &[quad], "").unwrap();
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, [&original[..], b"\n% changed elsewhere\n"].concat()).unwrap();
+        assert_eq!(pdf.save(false).unwrap_err(), CHANGED);
+        pdf.rebase(&[edit(None, &[quad], Some("kept"))]).unwrap();
+        assert!(pdf.dirty);
+        fs::write(&path, &original).unwrap();
+        pdf.save(false).unwrap();
+        assert!(fs::read(&path).unwrap().starts_with(&original));
+        assert_eq!(Pdf::open(&path).unwrap().marks(0).unwrap()[0].note, "kept");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_made_leaves_the_tab_as_it_was() {
+        let path = copy("failed-rebase");
+        let mut pdf = Pdf::open(&path).unwrap();
+        pdf.highlight(0, &[first_word(&pdf)], "mine").unwrap();
+        let before = notes(&pdf);
+        assert!(pdf.rebase(&[edit(Some(1), &[], Some("no highlight"))]).is_err());
+        assert!(pdf.rebase(&[Edit { page: 99, ..edit(None, &[], Some("no page")) }]).is_err());
+        assert_eq!(notes(&pdf), before);
+        assert!(pdf.dirty);
         fs::remove_file(path).unwrap();
     }
 

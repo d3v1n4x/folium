@@ -35,6 +35,9 @@ fn place_at(r: &Row, from: usize) -> Result<Place> {
 pub struct Tab {
     pub path: String,
     pub place: Place,
+    /// Its row in `drafts`, when it has unsaved changes kept there.
+    #[serde(default)]
+    pub draft: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -47,23 +50,26 @@ pub struct Session {
 }
 
 impl Session {
-    /// Removes the tabs whose file is gone and returns their paths; the active tab stays active.
-    pub fn drop_missing(&mut self, exists: impl Fn(&str) -> bool) -> Vec<String> {
-        let mut missing: Vec<String> = Vec::new();
+    /// Removes the tabs whose file is gone, unless they have unsaved changes, and returns the paths of those removed and
+    /// of those kept; the active tab stays active.
+    pub fn drop_missing(&mut self, exists: impl Fn(&str) -> bool) -> (Vec<String>, Vec<String>) {
+        let (mut missing, mut kept) = (Vec::new(), Vec::new());
         let (mut i, mut before_active) = (0, 0);
         self.tabs.retain(|tab| {
-            let keep = exists(&tab.path);
-            if !keep {
-                if !missing.contains(&tab.path) {
-                    missing.push(tab.path.clone());
+            let gone = !exists(&tab.path);
+            let keep = !gone || tab.draft.is_some();
+            if gone {
+                let paths = if keep { &mut kept } else { &mut missing };
+                if !paths.contains(&tab.path) {
+                    paths.push(tab.path.clone());
                 }
-                before_active += usize::from(i < self.active);
             }
+            before_active += usize::from(!keep && i < self.active);
             i += 1;
             keep
         });
         self.active = (self.active - before_active).min(self.tabs.len().saturating_sub(1));
-        missing
+        (missing, kept)
     }
 }
 
@@ -127,6 +133,16 @@ impl Db {
             )?;
             tx.commit()?;
         }
+        if version < 4 {
+            let tx = db.transaction()?;
+            // AUTOINCREMENT: the number of a deleted draft is never given to another one.
+            tx.execute_batch(
+                "CREATE TABLE drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, changes TEXT);
+                 ALTER TABLE session ADD COLUMN draft INTEGER;
+                 PRAGMA user_version = 4;",
+            )?;
+            tx.commit()?;
+        }
         Ok(Db(db))
     }
 
@@ -171,6 +187,32 @@ impl Db {
         tx.commit()
     }
 
+    /// Keeps the unsaved changes of a tab, in place of those kept as `id`, and returns the id of the row.
+    pub fn save_draft(&self, id: Option<i64>, path: &str, changes: &str) -> Result<i64> {
+        if let Some(id) = id
+            && self.0.execute("UPDATE drafts SET path = ?2, changes = ?3 WHERE id = ?1", params![id, path, changes])? > 0
+        {
+            return Ok(id);
+        }
+        self.0.execute("INSERT INTO drafts (path, changes) VALUES (?1, ?2)", [path, changes])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    pub fn draft(&self, id: i64) -> Result<String> {
+        self.0.query_row("SELECT changes FROM drafts WHERE id = ?1", [id], |r| r.get(0))
+    }
+
+    pub fn delete_draft(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM drafts WHERE id = ?1", [id]).map(|_| ())
+    }
+
+    /// Deletes the drafts no tab of the stored session has, left by a crash.
+    pub fn clean_drafts(&self) -> Result<()> {
+        self.0
+            .execute("DELETE FROM drafts WHERE id NOT IN (SELECT draft FROM session WHERE draft IS NOT NULL)", [])
+            .map(|_| ())
+    }
+
     pub fn place(&self, path: &str) -> Result<Option<Place>> {
         self.0
             .query_row("SELECT page, part, x, zoom, rotation, cfi FROM positions WHERE path = ?1", [path], |r| place_at(r, 0))
@@ -188,10 +230,11 @@ impl Db {
     pub fn save(&mut self, session: &Session) -> Result<()> {
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM session", [])?;
-        for (ord, Tab { path, place }) in session.tabs.iter().enumerate() {
+        for (ord, Tab { path, place, draft }) in session.tabs.iter().enumerate() {
             tx.execute(
-                "INSERT INTO session (ord, path, page, part, x, zoom, rotation, cfi) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![ord as i64, path, place.page, place.part, place.x, place.zoom, place.rotation, place.cfi],
+                "INSERT INTO session (ord, path, page, part, x, zoom, rotation, cfi, draft)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![ord as i64, path, place.page, place.part, place.x, place.zoom, place.rotation, place.cfi, draft],
             )?;
         }
         tx.execute("INSERT OR REPLACE INTO settings VALUES ('active', ?1)", [session.active as i64])?;
@@ -259,8 +302,11 @@ impl Db {
     pub fn load(&self) -> Result<Session> {
         let tabs = self
             .0
-            .prepare("SELECT path, page, part, x, zoom, rotation, cfi FROM session ORDER BY ord")?
-            .query_map([], |r| Ok(Tab { path: r.get(0)?, place: place_at(r, 1)? }))?
+            .prepare(
+                "SELECT path, page, part, x, zoom, rotation, cfi, (SELECT id FROM drafts WHERE id = draft)
+                 FROM session ORDER BY ord",
+            )?
+            .query_map([], |r| Ok(Tab { path: r.get(0)?, place: place_at(r, 1)?, draft: r.get(7)? }))?
             .collect::<Result<Vec<_>>>()?;
         let setting = |key: &str| -> Result<i64> {
             let value = self.0.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0));
@@ -281,7 +327,7 @@ mod tests {
 
     fn tab(path: &str, page: u32) -> Tab {
         let cfi = (path == "b").then(|| "epubcfi(/6/4!/4/2/1:0)".to_string());
-        Tab { path: path.into(), place: Place { page, part: 0.25, x: 0.4, zoom: 1.5, rotation: 3, cfi } }
+        Tab { path: path.into(), place: Place { page, part: 0.25, x: 0.4, zoom: 1.5, rotation: 3, cfi }, draft: None }
     }
 
     #[test]
@@ -353,7 +399,7 @@ mod tests {
             let db = Db::open(&file).unwrap();
             let session = db.load().unwrap();
             // The settings of the weather effects, which are gone, are ignored.
-            let tabs = vec![Tab { path: "a".into(), place: old.clone() }];
+            let tabs = vec![Tab { path: "a".into(), place: old.clone(), draft: None }];
             assert_eq!(session, Session { tabs, invert: true, ..Session::default() });
             assert_eq!(db.place("a").unwrap(), Some(old.clone()));
         }
@@ -388,9 +434,43 @@ mod tests {
     fn missing_files_are_dropped_and_the_active_tab_follows() {
         let tabs = vec![tab("gone", 0), tab("a", 1), tab("gone", 3), tab("b", 2)];
         let mut session = Session { tabs, active: 3, ..Session::default() };
-        assert_eq!(session.drop_missing(|p| p != "gone"), ["gone"]);
+        assert_eq!(session.drop_missing(|p| p != "gone"), (vec!["gone".to_string()], vec![]));
         assert_eq!(session.tabs[session.active].path, "b");
         session.drop_missing(|_| false);
         assert_eq!((session.tabs.len(), session.active), (0, 0));
+    }
+
+    #[test]
+    fn a_missing_file_with_unsaved_changes_keeps_its_tab() {
+        let kept = Tab { draft: Some(7), ..tab("gone", 1) };
+        let mut session = Session { tabs: vec![tab("gone", 0), kept.clone(), tab("a", 2)], active: 1, ..Session::default() };
+        assert_eq!(session.drop_missing(|p| p != "gone"), (vec!["gone".to_string()], vec!["gone".to_string()]));
+        assert_eq!((session.tabs.len(), &session.tabs[session.active]), (2, &kept));
+    }
+
+    #[test]
+    fn drafts_belong_to_the_tabs_of_the_session() {
+        let file = std::env::temp_dir().join("folium-drafts-test.db");
+        let _ = std::fs::remove_file(&file);
+        let mut db = Db::open(&file).unwrap();
+        let one = db.save_draft(None, "a", "Ghi chú").unwrap();
+        assert_eq!(db.save_draft(Some(one), "a", "Ghi chú 2").unwrap(), one, "a tab has one row");
+        let two = db.save_draft(None, "a", "b").unwrap();
+        let lost = db.save_draft(None, "a", "lost").unwrap();
+        let of = |draft| Tab { draft, ..tab("a", 0) };
+        db.save(&Session { tabs: vec![of(Some(one)), of(None), of(Some(two))], ..Session::default() }).unwrap();
+        drop(db); // as after a crash
+
+        let db = Db::open(&file).unwrap();
+        db.clean_drafts().unwrap();
+        let drafts = |db: &Db| db.load().unwrap().tabs.iter().map(|t| t.draft).collect::<Vec<_>>();
+        assert_eq!(drafts(&db), [Some(one), None, Some(two)]);
+        assert_eq!(db.draft(one).unwrap(), "Ghi chú 2");
+        assert!(db.draft(lost).is_err());
+        db.delete_draft(two).unwrap();
+        assert_eq!(drafts(&db), [Some(one), None, None], "a session stored before the draft went");
+        assert!(db.save_draft(None, "b", "c").unwrap() > lost, "a number is not used twice");
+        drop(db);
+        std::fs::remove_file(file).unwrap();
     }
 }

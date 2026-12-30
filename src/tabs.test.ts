@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Tabs, heldByAnother, openTab, tabNames, unused } from "./tabs";
+import { Tabs, heldByAnother, openTab, tabNames, unsaved, unused } from "./tabs";
 
 it("numbers tabs with equal file names", () => {
   expect(tabNames(["C:\\a\\x.pdf", "C:\\y.pdf", "D:\\b\\X.pdf"])).toEqual(["x.pdf (1)", "y.pdf", "X.pdf (2)"]);
@@ -36,6 +36,13 @@ describe("sleep", () => {
     expect(unused(all, current, 100)).toEqual([old]);
     expect(unused(all, current, 500)).toEqual([old, recent]);
     expect(unused(all, recent, 500)).toEqual([current, old]);
+  });
+
+  it("knows the unsaved changes of a tab awake and asleep", () => {
+    expect(unsaved({ draft: null })).toBe(false);
+    expect(unsaved({ draft: 3 })).toBe(true);
+    expect(unsaved({ view: { dirty: true } })).toBe(true);
+    expect(unsaved({ view: { dirty: false }, draft: 3 })).toBe(false);
   });
 
   it("leaves the unsaved changes to another loaded tab on the file only", () => {

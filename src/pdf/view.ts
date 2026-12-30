@@ -3,32 +3,22 @@ import { showAddress } from "../address";
 import { hidePreview, type Row, showPreview } from "../annotations";
 import { type Entry, flatten } from "../bookmarks";
 import { History } from "../history";
+import type { Conflict, Result } from "../merge";
 import { openEditor, openNote } from "../palette";
 import { Search } from "../search";
 import type { Place, Viewer } from "../viewer";
+import type { Mark } from "./changes";
+import { PdfDocument, type Target } from "./document";
 import {
   GAP, type Layout, layout, pageNumber, rotated, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible,
 } from "./layout";
 import { inQuad, type Line, onText, type Position, type Quad, quadsBetween, textBetween, words } from "./text";
 
-interface Opened { id: number; pages: [number, number][] }
 interface Link { rect: [number, number, number, number]; page: number; top: number; url: string | null }
-interface Mark { id: number; quads: Quad[]; note: string }
 /** `[left, top, right, bottom]` in points from the page's top left. */
 type Rect = [number, number, number, number];
 interface Listed { page: number; id: number; rect: Rect; note: string }
 interface Match { page: number; quads: Quad[] }
-/** What the tabs on one document share: its highlights and whether they are saved. */
-interface Shared {
-  refs: number;
-  dirty: boolean;
-  /** Counts the changes, to tell whether one was made during a save. */
-  edits: number;
-  marks: Map<number, Mark[]>;
-  /** Counts the changes to each page, so that its bitmap is drawn again. */
-  versions: Map<number, number>;
-}
-const docs = new Map<number, Shared>();
 /** `turn` holds the upright bitmap and text, and is rotated as a whole inside `el`. */
 interface PageView {
   el: HTMLDivElement;
@@ -65,8 +55,10 @@ function quadBox([ulx, uly, urx, ury, llx, lly]: Quad, scale: number) {
 export class PdfView implements Viewer {
   /** Called after a document got or lost unsaved changes. */
   static onDirty = () => {};
-  private readonly shared: Shared;
-  private selected?: { page: number; id: number };
+  private readonly marks = new Map<number, Mark[]>();
+  /** Counts the changes to each page, so that its bitmap is drawn again. */
+  private readonly versions = new Map<number, number>();
+  private selected?: Target;
   readonly el = document.createElement("div");
   readonly layer = document.createElement("div");
   private readonly content = document.createElement("div");
@@ -74,6 +66,7 @@ export class PdfView implements Viewer {
   private readonly counter = document.createElement("div");
   /** The current number, which can be typed over to jump. */
   private readonly number = document.createElement("input");
+  private readonly total = document.createTextNode("");
   private typing = false;
   private readonly views = new Map<number, PageView>();
   /** Of the pages in `views`, and after `unmount` of the last ones there. */
@@ -101,17 +94,17 @@ export class PdfView implements Viewer {
   private search?: Search<Match>;
   private readonly resize = new ResizeObserver(() => this.relayout());
 
-  private constructor(private readonly doc: Opened, private readonly onError: (message: string) => void) {
-    this.shared = docs.get(doc.id) ?? { refs: 0, dirty: false, edits: 0, marks: new Map(), versions: new Map() };
-    this.shared.refs++;
-    docs.set(doc.id, this.shared);
+  private constructor(private readonly doc: PdfDocument, private readonly onError: (message: string) => void) {
+    doc.onDirty = () => PdfView.onDirty();
+    doc.onReload = (resized) => this.reload(resized);
     this.el.className = "scroll";
     this.el.tabIndex = -1;
     this.content.className = "pages";
     this.counter.className = "counter";
     this.number.inputMode = "numeric";
     this.number.tabIndex = -1;
-    this.counter.append(this.number, ` / ${this.pageCount}`);
+    this.total.data = ` / ${this.pageCount}`;
+    this.counter.append(this.number, this.total);
     this.listenToNumber();
     this.el.append(this.content);
     this.layer.className = "view";
@@ -140,7 +133,7 @@ export class PdfView implements Viewer {
       if (this.dragged || !getSelection()!.isCollapsed) return;
       const link = this.linkAt(e);
       const hit = this.markAt(e);
-      this.select(hit && { page: hit.page, id: hit.mark.id });
+      this.select(hit && this.doc.target(hit.page, hit.mark.id));
       if (e.ctrlKey && hit?.mark.note && !link?.url) {
         hidePreview();
         openNote(hit.mark.note, () => this.el.focus());
@@ -150,8 +143,16 @@ export class PdfView implements Viewer {
     });
   }
 
-  static async open(path: string, onError: (message: string) => void): Promise<PdfView> {
-    return new PdfView(await invoke<Opened>("open_pdf", { path }), onError);
+  /** With a `draft` the tab slept with unsaved changes, which come back. */
+  static async open(path: string, onError: (message: string) => void, draft?: string): Promise<PdfView> {
+    const doc = await PdfDocument.open(path);
+    try {
+      if (draft !== undefined) await doc.wake(draft);
+    } catch (error) {
+      doc.close();
+      throw error;
+    }
+    return new PdfView(doc, onError);
   }
 
   mount(parent: HTMLElement, place: Place = this.place()) {
@@ -194,27 +195,50 @@ export class PdfView implements Viewer {
     if (this.closed) return;
     this.closed = true;
     this.unmount();
-    if (--this.shared.refs === 0) docs.delete(this.doc.id);
-    void invoke("close_pdf", { id: this.doc.id });
+    this.doc.close();
   }
 
   get dirty() {
-    return this.shared.dirty;
+    return this.doc.dirty;
   }
 
-  /** Writes the unsaved changes; rejects with "changed" when another program wrote the file and `force` is off. */
-  async save(force: boolean) {
-    if (!this.shared.dirty) return;
-    const { edits } = this.shared;
-    try {
-      await invoke("save_pdf", { id: this.doc.id, force });
-      // A change made meanwhile may have come too late for it.
-      if (this.shared.edits === edits) this.shared.dirty = false;
-      PdfView.onDirty();
-    } finally {
-      // Saving reloads the document, even when the file could not be replaced.
-      for (const n of this.shared.marks.keys()) await this.loadMarks(n);
+  save(force: boolean) {
+    return this.doc.save(force);
+  }
+
+  /** What was changed differently here and in the file; to be settled with `resolve` before a save. */
+  conflicts(): Promise<Conflict[]> {
+    return this.doc.conflicts();
+  }
+
+  resolve(results: Result[]) {
+    return this.doc.resolve(results);
+  }
+
+  /** Takes over what another tab on the file saved. */
+  takeOver(from: PdfView) {
+    return this.doc.follow(from.doc);
+  }
+
+  /** The unsaved changes as text, to `open` the file with later. */
+  draft() {
+    return this.doc.draft();
+  }
+
+  /** The document was loaded again: shows what it holds now. */
+  private reload(resized: boolean) {
+    for (const n of [...this.marks.keys()]) if (!this.views.has(n) && n !== this.selected?.page) this.marks.delete(n);
+    if (resized) {
+      this.total.data = ` / ${this.pageCount}`;
+      this.spot = { ...this.spot, page: Math.min(this.spot.page, this.pageCount - 1) };
+      this.texts.clear();
+      this.links.clear();
+      for (const [n, view] of this.views) this.drop(n, view);
+      this.width = 0;
+      if (this.layout) this.relayout();
     }
+    for (const n of this.views.keys()) this.changed(n);
+    for (const n of this.marks.keys()) void this.loadMarks(n);
   }
 
   async highlights(): Promise<Row[]> {
@@ -230,11 +254,12 @@ export class PdfView implements Viewer {
       }
       return pages.get(page)!;
     };
-    return list.map(({ page, id, rect, note }) => ({
+    const targets = list.map(({ page, id }) => this.doc.target(page, id));
+    return list.map(({ page, id, rect, note }, i) => ({
       text: async () => (await textsOf(page))[id]?.normalize("NFC") ?? "",
       note,
       go: () => this.reveal(page, rect),
-      remove: () => this.remove({ page, id }),
+      remove: () => this.remove(targets[i]),
     }));
   }
 
@@ -273,7 +298,7 @@ export class PdfView implements Viewer {
   }
 
   async outline() {
-    const tree = await invoke<Entry[]>("pdf_outline", { id: this.doc.id });
+    const tree = await this.doc.outline();
     // The one that starts nearest before, however the entries are ordered.
     let current: Entry | null = null;
     for (const { entry } of flatten(tree)) {
@@ -282,9 +307,8 @@ export class PdfView implements Viewer {
     return { tree, current };
   }
 
-  async setOutline(tree: Entry[]) {
-    this.edited();
-    await invoke("set_outline", { id: this.doc.id, items: tree });
+  setOutline(tree: Entry[]) {
+    return this.doc.setOutline(tree);
   }
 
   async newEntry(): Promise<Entry> {
@@ -357,23 +381,23 @@ export class PdfView implements Viewer {
     if (!range) return;
     const pages = quadsBetween(this.texts, range.from, range.to);
     if (!pages.size) return;
-    const add = async (note: string) => {
+    const add = (note: string) => {
       getSelection()!.removeAllRanges();
       for (const [page, quads] of pages) {
-        await this.change(page, "add_highlight", { quads, note });
+        void this.change(page, this.doc.add(page, quads, note));
         note = ""; // a selection over several pages keeps its note on the first
       }
     };
-    if (withNote) openEditor("", (note) => void add(note), () => this.el.focus());
-    else void add("");
+    if (withNote) openEditor("", add, () => this.el.focus());
+    else add("");
   }
 
   editNote() {
     const at = this.selected;
-    const mark = at && this.shared.marks.get(at.page)?.find((m) => m.id === at.id);
+    const mark = at && this.marks.get(at.page)?.find((m) => m.id === at.id);
     if (!mark) return;
     openEditor(mark.note, (note) => {
-      if (note !== mark.note) void this.change(at.page, "set_note", { mark: at.id, note });
+      if (note !== mark.note) void this.change(at.page, this.doc.setNote(at, mark.quads, note));
     }, () => this.el.focus());
   }
 
@@ -381,34 +405,31 @@ export class PdfView implements Viewer {
     if (this.selected) this.remove(this.selected);
   }
 
-  private remove({ page, id }: { page: number; id: number }) {
-    if (this.selected?.page === page && this.selected.id === id) this.select(undefined);
+  private remove(target: Target) {
+    if (this.selected?.page === target.page && this.selected.id === target.id) this.select(undefined);
     hidePreview();
-    void this.change(page, "delete_highlight", { mark: id });
+    void this.change(target.page, this.doc.remove(target));
   }
 
-  /** Called before a change is sent, so that nothing takes the file for saved while it is under way. */
-  private edited() {
-    this.shared.dirty = true;
-    this.shared.edits++;
-    PdfView.onDirty();
-  }
-
-  private async change(page: number, command: string, args: Record<string, unknown>) {
-    this.edited();
+  /** Shows a change to a page once it is made. */
+  private async change(page: number, made: Promise<void>) {
     try {
-      await invoke(command, { id: this.doc.id, page, ...args });
+      await made;
     } catch (error) {
       return this.onError(String(error));
     }
-    this.shared.versions.set(page, (this.shared.versions.get(page) ?? 0) + 1);
+    this.changed(page);
     await this.loadMarks(page);
+  }
+
+  private changed(page: number) {
+    this.versions.set(page, (this.versions.get(page) ?? 0) + 1);
     this.schedule();
   }
 
   private async loadMarks(n: number) {
     try {
-      this.shared.marks.set(n, await invoke<Mark[]>("page_marks", { id: this.doc.id, page: n }));
+      this.marks.set(n, await this.doc.marks(n));
     } catch (error) {
       if (!this.closed) this.onError(`Page ${n + 1}: ${error}`);
       return;
@@ -416,7 +437,7 @@ export class PdfView implements Viewer {
     this.drawMarks(n);
   }
 
-  private select(at: { page: number; id: number } | undefined) {
+  private select(at: Target | undefined) {
     const before = this.selected;
     this.selected = at;
     if (before) this.drawMarks(before.page);
@@ -428,7 +449,7 @@ export class PdfView implements Viewer {
     if (!view || !this.layout) return;
     const scale = this.layout.scales[n];
     const selected = this.selected?.page === n ? this.selected.id : undefined;
-    const marks = this.shared.marks.get(n) ?? [];
+    const marks = this.marks.get(n) ?? [];
     view.outline.replaceChildren(...marks.flatMap((mark) => mark.quads.map((quad) => {
       const box = quadBox(quad, scale);
       box.classList.toggle("selected", mark.id === selected);
@@ -627,7 +648,7 @@ export class PdfView implements Viewer {
     const at = this.pointAt(e);
     if (!at) return;
     // The last one is painted on top.
-    const mark = this.shared.marks.get(at.n)?.filter((m) => m.quads.some((q) => inQuad(at.x, at.y, q))).pop();
+    const mark = this.marks.get(at.n)?.filter((m) => m.quads.some((q) => inQuad(at.x, at.y, q))).pop();
     return mark && { page: at.n, mark };
   }
 
@@ -738,7 +759,7 @@ export class PdfView implements Viewer {
       view.asked = true;
       void this.loadText(n);
       void this.loadLinks(n);
-      if (!this.shared.marks.has(n)) void this.loadMarks(n);
+      if (!this.marks.has(n)) void this.loadMarks(n);
     }
   }
 
@@ -758,7 +779,7 @@ export class PdfView implements Viewer {
   private async render() {
     if (this.busy || this.closed || !this.layout) return;
     const scaleOf = (n: number) => (this.layout!.scales[n] * devicePixelRatio).toFixed(4);
-    const keyOf = (n: number) => `${scaleOf(n)}/${this.shared.versions.get(n) ?? 0}`;
+    const keyOf = (n: number) => `${scaleOf(n)}/${this.versions.get(n) ?? 0}`;
     const ready = (n: number) => this.views.get(n)?.rendered === keyOf(n);
     const [first, last] = visible(this.layout.boxes, this.el.scrollTop, this.el.clientHeight);
     let done = first;

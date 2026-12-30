@@ -2,6 +2,8 @@
 export interface Entry {
   title: string;
   children: Entry[];
+  /** Tells it from the others while the file is open; none yet when just added. */
+  key?: string;
   /** PDF: the object it is stored as (none when new), where it leads and whether readers show its children. */
   id?: number | null;
   page?: number | null;

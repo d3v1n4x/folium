@@ -9,7 +9,11 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
   always as two pages
 - No toolbar, menu or tab bar: every command has a key, and Ctrl+/ lists them all
 - Several files open at once, each loaded when first used; opening one that is already open asks whether to use its tab
-- Tabs not used for 5 minutes release their memory, saving their changes first; coming back restores the view
+- Each tab on a PDF has its own unsaved changes. When another tab on the file saves, it takes over what does not touch
+  them; what both changed is settled in a small window when it saves itself: local | result | incoming, walked with the
+  arrows, Enter accepts, Ctrl+S saves, Esc cancels (all keys are in Ctrl+/)
+- Tabs not used for 5 minutes release their memory; unsaved changes to a PDF are kept in folium's database, also after a
+  crash, those to an EPUB are saved first. Coming back restores the view
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB), with a list to jump from or
   delete in
 - Editable table of contents and bookmarks, written into the file

@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commandFor, helpLines, type Title } from "./commands";
+import { openConflicts } from "./conflicts";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import {
@@ -13,21 +14,25 @@ import {
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
-import { Tabs, heldByAnother, openTab, samePath, tabNames, unused } from "./tabs";
+import { Tabs, heldByAnother, openTab, samePath, tabNames, unsaved, unused } from "./tabs";
 import { toast } from "./toast";
 import type { Place, Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
+/** The number of the unsaved changes kept in the database while the tab sleeps, of a PDF only. */
+interface Stored extends Saved { draft?: number | null }
 /** Without `loading` and `view` the tab is asleep. */
-interface Tab extends Saved {
+interface Tab extends Stored {
   loading?: Promise<Viewer>;
   view?: Viewer;
   history?: Viewer["history"];
   /** When its view was last on screen, or loaded. */
   left?: number;
+  /** Its file could not be loaded; the tab is there for its unsaved changes. */
+  failed?: boolean;
 }
-interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
-interface Restored { session: Session; missing: string[]; popups: Partial<Record<Kind, Corner>> }
+interface Session { tabs: Stored[]; active: number; invert: boolean; theme: number }
+interface Restored { session: Session; missing: string[]; kept: string[]; popups: Partial<Record<Kind, Corner>> }
 
 /** Indexes are what the session stores. */
 const THEMES = [null, "dark", "light"] as const;
@@ -51,62 +56,114 @@ const placeOf = (tab: Tab) => (tab.view && tab.view === shown ? shown.place() : 
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
 const isEpub = (path: string) => /\.epub$/i.test(path);
-const openView = (path: string): Promise<Viewer> =>
-  isEpub(path) ? EpubView.open(path, toast) : PdfView.open(path, toast);
+async function openView({ path, draft }: Tab): Promise<Viewer> {
+  if (isEpub(path)) return EpubView.open(path, toast);
+  return PdfView.open(path, toast, draft == null ? undefined : await invoke<string>("load_draft", { id: draft }));
+}
 /** The view on screen, when it is a PDF. */
 const pdf = () => (shown instanceof PdfView ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
-const mark = (tab: Tab) => (tabs.items.some((t) => samePath(t.path, tab.path) && t.view?.dirty) ? "*" : "");
+/** The other tabs on the file of a tab. */
+const twins = (tab: Tab) => tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path));
+/** An EPUB shares its unsaved changes between its tabs. */
+const mark = (tab: Tab) =>
+  unsaved(tab) || (isEpub(tab.path) && twins(tab).some((t) => t.view?.dirty)) ? "*" : "";
 
 function updateTitle() {
   const tab = tabs.current;
   void getCurrentWindow().setTitle(tab ? names()[tabs.active] + mark(tab) : "folium");
 }
-PdfView.onDirty = EpubView.onDirty = updateTitle;
+PdfView.onDirty = EpubView.onDirty = () => {
+  for (const tab of tabs.items) if (tab.view && !tab.view.dirty) dropDraft(tab);
+  updateTitle();
+};
 
-/** Saves the file of a view; false when its changes are still only in memory. */
-async function saveFile(view: Viewer, path: string, force = false): Promise<boolean> {
+/** Forgets the changes kept for a tab: they are saved, discarded or taken back. */
+function dropDraft(tab: Tab) {
+  if (tab.draft == null) return;
+  void invoke("delete_draft", { id: tab.draft }).catch((error) => toast(String(error)));
+  tab.draft = undefined;
+  saveSoon();
+}
+
+/** The last save, over once it settles; never rejects. One at a time, as each may change what the next one meets. */
+let saving: Promise<unknown> = Promise.resolve();
+
+/** Saves the changes of a tab, waking it first; false when they are still unsaved. */
+function saveTab(tab: Tab): Promise<boolean> {
+  const done = saving.then(() => write(tab)).catch((error) => {
+    toast(String(error));
+    return false;
+  });
+  saving = done;
+  return done;
+}
+
+async function write(tab: Tab, force = false): Promise<boolean> {
+  await load(tab);
+  const { view } = tab;
+  if (!view) return false; // the tab was closed meanwhile
+  if (view instanceof PdfView) {
+    const conflicts = await view.conflicts();
+    if (conflicts.length) {
+      const results = await openConflicts(conflicts, focusContent);
+      if (!results) return false;
+      await view.resolve(results);
+    }
+  }
   try {
     await view.save(force);
-    refused.delete(path.toLowerCase());
-    return true;
   } catch (error) {
-    if (String(error) !== "changed") {
-      toast(String(error));
-      return false;
-    }
-    const question = `${fileName(path)} was changed by another program`;
+    if (String(error) !== "changed") throw error;
+    const question = `${fileName(tab.path)} was changed by another program`;
     const answer = await ask(question, ["Overwrite", "Cancel"], focusContent);
-    return answer === 0 && saveFile(view, path, true);
+    return answer === 0 && write(tab, true);
+  }
+  refused.delete(tab.path.toLowerCase());
+  if (view instanceof PdfView) await tellTwins(tab, view);
+  return true;
+}
+
+/** The other tabs on a saved file take over what does not conflict with their own changes. */
+async function tellTwins(tab: Tab, view: PdfView) {
+  for (const twin of twins(tab)) {
+    try {
+      // Also one that is still loading: it may have read the file before the save.
+      const other = await twin.loading?.catch(() => undefined);
+      if (other instanceof PdfView && twin.loading) await other.takeOver(view);
+    } catch (error) {
+      toast(String(error));
+    }
   }
 }
 
 function saveCurrent() {
   const tab = tabs.current;
-  const view = tab?.view;
-  if (view) void saveFile(view, tab.path);
+  if (tab) void saveTab(tab);
 }
 
 /** Asks what to do with unsaved changes; false to leave everything open. */
 async function settle(tab: Tab): Promise<boolean> {
-  if (tab.view?.dirty) await autosave; // it may be this file that is being saved
-  const view = tab.view;
-  if (!view?.dirty) return true;
-  const answer = await ask(`Save changes to ${fileName(tab.path)}?`, ["Save", "Discard"], focusContent);
-  if (answer === 0) return saveFile(view, tab.path);
+  if (!unsaved(tab)) return true;
+  await Promise.all([sleeping, saving]); // it may be this tab that is being saved
+  if (!unsaved(tab)) return true;
+  // The tabs on a PDF have changes of their own, so it matters which one is asked about.
+  const name = isEpub(tab.path) ? fileName(tab.path) : names()[tabs.items.indexOf(tab)];
+  const answer = await ask(`Save changes to ${name}?`, ["Save", "Discard"], focusContent);
+  if (answer === 0) return saveTab(tab);
   return answer === 1;
 }
 
 /** Above 0 while `settleAll` runs: what was discarded must not be saved by a tab going to sleep. */
 let settling = 0;
 
-/** Settles each unsaved file once. */
+/** Settles each tab with unsaved changes, an EPUB once for all its tabs. */
 async function settleAll() {
   settling++;
   try {
     const seen: Tab[] = [];
-    for (const tab of tabs.items.filter((t) => t.view?.dirty)) {
-      if (seen.some((t) => samePath(t.path, tab.path))) continue;
+    for (const tab of tabs.items.filter(unsaved)) {
+      if (isEpub(tab.path) && seen.some((t) => samePath(t.path, tab.path))) continue;
       seen.push(tab);
       if (!(await settle(tab))) return false;
     }
@@ -116,13 +173,21 @@ async function settleAll() {
   }
 }
 
-function save() {
+/** The last write of the session, over once it settles: an older one must not come after it. */
+let storing: Promise<unknown> = Promise.resolve();
+
+/** Writes the session; rejects when it cannot. */
+function store(): Promise<unknown> {
   clearTimeout(saveTimer);
   if (!restored) return Promise.resolve();
-  const files = { tabs: tabs.items.map(saved), active: tabs.active };
+  const files = { tabs: tabs.items.map((tab) => ({ ...saved(tab), draft: tab.draft })), active: tabs.active };
   const session: Session = { ...files, invert, theme };
-  return invoke("save_session", { session }).catch((error) => toast(String(error)));
+  const stored = storing.then(() => invoke("save_session", { session }));
+  storing = stored.catch(() => {});
+  return stored;
 }
+
+const save = () => store().catch((error) => toast(String(error)));
 
 function saveSoon() {
   clearTimeout(saveTimer);
@@ -140,13 +205,21 @@ function updateRain() {
 
 /** Loads the file of a tab, unless it is loaded already. */
 async function load(tab: Tab) {
-  const loading = (tab.loading ??= openView(tab.path));
-  const view = await loading;
+  const loading = (tab.loading ??= openView(tab));
+  let view: Viewer;
+  try {
+    view = await loading;
+  } catch (error) {
+    if (tab.loading === loading) tab.loading = undefined;
+    throw error;
+  }
   if (tab.loading !== loading) return view.close(); // the tab was closed meanwhile
   if (tab.view) return;
   tab.view = view;
+  tab.failed = false;
   tab.left = performance.now();
   if (tab.history) view.history = tab.history;
+  if (!view.dirty) dropDraft(tab); // the file has the same changes by now
 }
 
 /** Takes the view of the active tab away, but leaves the last one that was drawn on screen, out of reach. */
@@ -197,12 +270,20 @@ async function show() {
   } catch (error) {
     const i = tabs.items.indexOf(tab);
     if (i < 0) return;
-    toast(String(error));
-    const before = tabs.items.find((t) => t.view && t.view === leaving);
     const active = tabs.current === tab;
-    discard(tab);
-    tabs.remove(i);
-    if (active && before) tabs.active = tabs.items.indexOf(before);
+    let next = tabs.items.find((t) => t.view && t.view === leaving);
+    if (tab.draft != null) {
+      // It never goes with unsaved changes: it stays asleep.
+      toast(`${fileName(tab.path)}: ${error}. Its unsaved changes are kept.`);
+      tab.failed = true;
+      next ??= tabs.byRecency().find((t) => !t.failed);
+      if (!active || !next) return;
+    } else {
+      toast(String(error));
+      discard(tab);
+      tabs.remove(i);
+    }
+    if (active && next) tabs.active = tabs.items.indexOf(next);
     void show();
     saveSoon();
   }
@@ -231,30 +312,51 @@ function discard(tab: Tab): Saved {
 
 /** How long a tab stays awake after leaving the screen. */
 let sleepAfter = 5 * 60_000;
-let sleepTimer = window.setInterval(sleepTabs, 10_000);
+const sleepSoon = () => {
+  if (!falling) sleeping = sleepTabs();
+};
+let sleepTimer = window.setInterval(sleepSoon, 10_000);
 let falling = false;
-/** The save before sleep under way, or the last one; never rejects. */
-let autosave: Promise<unknown> = Promise.resolve();
-/** Files (in lower case) whose save before sleep failed, said once until one succeeds. */
+/** The last run of `sleepTabs`; never rejects. */
+let sleeping: Promise<void> = Promise.resolve();
+/** EPUB files (in lower case) whose save before sleep failed, said once until one succeeds. */
 const refused = new Set<string>();
 
-/** Frees the tabs not used for a while, saving their changes first. One that cannot be saved stays awake. */
+/** Keeps the unsaved changes of a tab in the database; rejects when that fails. */
+async function keepDraft(tab: Tab, view: PdfView) {
+  const changes = await view.draft();
+  tab.draft = await invoke<number>("save_draft", { id: tab.draft ?? null, path: tab.path, changes });
+  await store(); // from here on a crash does not lose them
+}
+
+/**
+ * Frees the tabs not used for a while, keeping the changes of a PDF in the database and saving those of an EPUB first.
+ * When that fails the tab stays awake.
+ */
 async function sleepTabs() {
-  if (falling) return;
   falling = true;
   const messages: string[] = [];
   for (const tab of unused(tabs.items, tabs.current, performance.now() - sleepAfter)) {
-    const { view } = tab;
+    const { view, left } = tab;
     // While questions about unsaved changes are answered nothing is saved, and the user may take the tab back anytime.
     const idle = () =>
-      !modal() && !settling && !closing && tab.view === view && tabs.items.includes(tab) && tabs.current !== tab;
+      !modal() && !settling && !closing && tab.view === view && tab.left === left && tabs.items.includes(tab) &&
+      tabs.current !== tab;
     if (!view || !idle()) continue;
+    if (view instanceof PdfView) {
+      try {
+        if (view.dirty) await keepDraft(tab, view);
+        if (idle()) discard(tab);
+      } catch (error) {
+        tab.left = performance.now(); // try again after as long
+        messages.push(`${fileName(tab.path)}: ${error}. Its changes are kept.`);
+      }
+      continue;
+    }
     if (view.dirty && !heldByAnother(tabs.items, tab)) {
       const key = tab.path.toLowerCase();
-      const saving = view.save(false);
-      autosave = saving.catch(() => {});
       try {
-        await saving;
+        await view.save(false);
         refused.delete(key);
       } catch (error) {
         tab.left = performance.now(); // try again after as long
@@ -276,10 +378,9 @@ async function closeTab() {
   const tab = tabs.current;
   if (!tab) return;
   if (!(await settle(tab)) || tabs.current !== tab) return;
-  // Discarded changes are shared by every tab on the file: the others load it afresh.
-  if (tab.view?.dirty) {
-    for (const twin of tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path))) discard(twin);
-  }
+  // Discarded changes of an EPUB are shared by every tab on the file: the others load it afresh.
+  if (isEpub(tab.path) && tab.view?.dirty) twins(tab).forEach(discard);
+  dropDraft(tab);
   tabs.close(tabs.active, discard(tab));
   void show();
   saveSoon();
@@ -289,6 +390,7 @@ async function closeAllTabs() {
   if (!(await settleAll())) return;
   const current = tabs.current;
   if (!current) return;
+  tabs.items.forEach(dropDraft);
   const data = tabs.items.map((tab) => (tab === current ? saved(tab) : discard(tab)));
   discard(current); // last, so its place is the one remembered for a file open twice
   tabs.closeAll(data);
@@ -504,14 +606,19 @@ watchPixelRatio();
 
 async function restore() {
   try {
-    const { session, missing, popups } = await invoke<Restored>("load_session");
+    const { session, missing, kept, popups } = await invoke<Restored>("load_session");
     keepCorners(popups, (kind, corner) =>
       void invoke("save_popup", { kind, corner }).catch((error) => toast(String(error))));
     for (const tab of session.tabs) tabs.insert(tab);
     tabs.active = session.active;
     setInvert(session.invert);
     theme = session.theme; // the window was made with it
-    if (missing.length) toast(`Missing, not restored: ${missing.map(fileName).join(", ")}`);
+    const list = (what: string, paths: string[]) => (paths.length ? [`${what}: ${paths.map(fileName).join(", ")}`] : []);
+    const gone = [...list("Missing, not restored", missing), ...list("Missing, unsaved changes kept", kept)];
+    if (gone.length) toast(gone.join(". "));
+    for (const tab of tabs.items) tab.failed = kept.includes(tab.path);
+    // Already told about: another tab comes on screen, if there is one.
+    if (tabs.current?.failed) tabs.active = Math.max(0, tabs.items.findIndex((tab) => !tab.failed));
   } catch (error) {
     toast(String(error));
   }
@@ -536,8 +643,10 @@ let closing = false;
 void getCurrentWindow().onCloseRequested(async (event) => {
   if (closing) return event.preventDefault();
   closing = true;
-  if (await settleAll()) await save();
-  else event.preventDefault();
+  if (await settleAll()) {
+    tabs.items.forEach(dropDraft);
+    await save();
+  } else event.preventDefault();
   closing = false;
 });
 
@@ -558,7 +667,7 @@ if (import.meta.env.DEV) {
   const sleepSooner = (ms: number) => {
     sleepAfter = ms;
     clearInterval(sleepTimer);
-    sleepTimer = window.setInterval(sleepTabs, ms / 10);
+    sleepTimer = window.setInterval(sleepSoon, ms / 10);
   };
   Object.assign(window, { openPath: (path: string) => opened([path]), openPaths: opened, sleepAfter: sleepSooner });
 }

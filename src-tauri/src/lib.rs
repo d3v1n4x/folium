@@ -16,7 +16,7 @@ use std::{
 
 use db::{Corner, Db, Highlight, Place, Session};
 use epub::Book;
-use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
+use pdf::{Docs, Edit, Incoming, Item, Line, Link, Listed, Mark, Pdf, PdfThread, Stamp};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, http};
 
@@ -47,13 +47,12 @@ fn next_id() -> u32 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The document of a file, loaded unless it is already.
+/// A document of its own for a tab: the one loaded ahead for the file, or a new one.
 fn load_pdf<'a>(docs: &'a mut Docs, path: &str) -> Result<(u32, &'a mut Pdf), String> {
-    // Tabs on the same file share one document, and with it the unsaved changes.
-    let id = match docs.iter().find(|(_, pdf)| pdf.is_at(path)) {
+    let id = match docs.iter().find(|(_, pdf)| !pdf.taken && pdf.is_at(path)) {
         Some((&id, _)) => id,
         None => {
-            let pdf = Pdf::open(path)?;
+            let pdf = Pdf::open_beside(path, docs)?;
             let id = next_id();
             docs.insert(id, pdf);
             id
@@ -66,7 +65,7 @@ fn load_pdf<'a>(docs: &'a mut Docs, path: &str) -> Result<(u32, &'a mut Pdf), St
 async fn open_pdf(pdfs: State<'_, PdfThread>, path: String) -> Result<Opened, String> {
     on_pdf_thread(&pdfs, move |docs| {
         let (id, pdf) = load_pdf(docs, &path)?;
-        pdf.refs += 1;
+        pdf.taken = true;
         Ok(Opened { id, pages: pdf.pages.clone() })
     })
     .await
@@ -109,11 +108,6 @@ async fn highlight_texts(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Resu
 #[tauri::command]
 async fn pdf_outline(pdfs: State<'_, PdfThread>, id: u32) -> Result<Vec<Item>, String> {
     on_pdf_thread(&pdfs, move |docs| docs.get(&id).ok_or("closed")?.outline()).await
-}
-
-#[tauri::command]
-async fn set_outline(pdfs: State<'_, PdfThread>, id: u32, items: Vec<Item>) -> Result<(), String> {
-    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.set_outline(&items)).await
 }
 
 #[tauri::command]
@@ -206,7 +200,7 @@ async fn add_highlight(
     page: i32,
     quads: Vec<[f32; 6]>,
     note: String,
-) -> Result<(), String> {
+) -> Result<i32, String> {
     on_pdf_thread(&pdfs, move |docs| {
         docs.get_mut(&id).ok_or("closed")?.highlight(page, &quads, &note).map_err(|e| e.to_string())
     })
@@ -224,8 +218,63 @@ async fn delete_highlight(pdfs: State<'_, PdfThread>, id: u32, page: i32, mark: 
 }
 
 #[tauri::command]
-async fn save_pdf(pdfs: State<'_, PdfThread>, id: u32, force: bool) -> Result<(), String> {
-    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.save(force)).await
+async fn passage_text(pdfs: State<'_, PdfThread>, id: u32, page: i32, quads: Vec<[f32; 6]>) -> Result<String, String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        docs.get(&id).ok_or("closed")?.passage(page, &quads).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Writes the changes of a tab, with `outline` as the new table of contents.
+#[tauri::command]
+async fn save_pdf(pdfs: State<'_, PdfThread>, id: u32, force: bool, outline: Option<Vec<Item>>) -> Result<(), String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        let pdf = docs.get_mut(&id).ok_or("closed")?;
+        if let Some(items) = outline {
+            pdf.set_outline(&items)?;
+        }
+        pdf.save(force)
+    })
+    .await
+}
+
+/// What the file holds after a save by the tab `from`; nothing when this tab has it already.
+#[tauri::command]
+async fn follow_pdf(
+    pdfs: State<'_, PdfThread>,
+    id: u32,
+    from: u32,
+    pages: Vec<i32>,
+    outline: bool,
+) -> Result<Option<Incoming>, String> {
+    on_pdf_thread(&pdfs, move |docs| {
+        let file = docs.get(&from).ok_or("closed")?.file();
+        docs.get_mut(&id).ok_or("closed")?.follow(file, &pages, outline)
+    })
+    .await
+}
+
+/// What the file holds, for a tab whose changes were made when it was as `since` says.
+#[tauri::command]
+async fn wake_pdf(
+    pdfs: State<'_, PdfThread>,
+    id: u32,
+    since: Stamp,
+    pages: Vec<i32>,
+    outline: bool,
+) -> Result<Incoming, String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get(&id).ok_or("closed")?.wake(&since, &pages, outline)).await
+}
+
+#[tauri::command]
+async fn rebase_pdf(pdfs: State<'_, PdfThread>, id: u32, edits: Vec<Edit>) -> Result<Vec<Option<i32>>, String> {
+    on_pdf_thread(&pdfs, move |docs| docs.get_mut(&id).ok_or("closed")?.rebase(&edits)).await
+}
+
+#[tauri::command]
+async fn pdf_stamp(pdfs: State<'_, PdfThread>, id: u32) -> Result<Stamp, String> {
+    let file = on_pdf_thread(&pdfs, move |docs| Ok(docs.get(&id).ok_or("closed")?.file())).await?;
+    tauri::async_runtime::spawn_blocking(move || Stamp::of(&file)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -248,6 +297,8 @@ async fn page_links(pdfs: State<'_, PdfThread>, id: u32, page: i32) -> Result<Ve
 struct Restored {
     session: Session,
     missing: Vec<String>,
+    /// Missing too, but their tabs have unsaved changes.
+    kept: Vec<String>,
     popups: HashMap<String, Corner>,
 }
 
@@ -258,9 +309,28 @@ fn with_db<T>(db: &Mutex<Db>, job: impl FnOnce(&mut Db) -> rusqlite::Result<T>) 
 
 #[tauri::command]
 fn load_session(db: State<Mutex<Db>>) -> Result<Restored, String> {
-    let (mut session, popups) = with_db(&db, |db| Ok((db.load()?, db.popups()?)))?;
-    let missing = session.drop_missing(|path| Path::new(path).exists());
-    Ok(Restored { session, missing, popups })
+    let (mut session, popups) = with_db(&db, |db| {
+        let session = db.load()?;
+        db.clean_drafts()?;
+        Ok((session, db.popups()?))
+    })?;
+    let (missing, kept) = session.drop_missing(|path| Path::new(path).exists());
+    Ok(Restored { session, missing, kept, popups })
+}
+
+#[tauri::command]
+fn save_draft(db: State<Mutex<Db>>, id: Option<i64>, path: String, changes: String) -> Result<i64, String> {
+    with_db(&db, |db| db.save_draft(id, &path, &changes))
+}
+
+#[tauri::command]
+fn load_draft(db: State<Mutex<Db>>, id: i64) -> Result<String, String> {
+    with_db(&db, |db| db.draft(id))
+}
+
+#[tauri::command]
+fn delete_draft(db: State<Mutex<Db>>, id: i64) -> Result<(), String> {
+    with_db(&db, |db| db.delete_draft(id))
 }
 
 #[tauri::command]
@@ -310,12 +380,7 @@ fn launched_files(pending: State<launch::Pending>) -> Vec<String> {
 #[tauri::command]
 fn close_pdf(pdfs: State<'_, PdfThread>, id: u32) {
     pdfs.run(move |docs| {
-        if let Some(pdf) = docs.get_mut(&id) {
-            pdf.refs -= 1;
-            if pdf.refs == 0 {
-                docs.remove(&id);
-            }
-        }
+        docs.remove(&id);
     });
 }
 
@@ -387,8 +452,16 @@ pub fn run() {
             add_highlight,
             set_note,
             delete_highlight,
+            passage_text,
             save_pdf,
+            follow_pdf,
+            wake_pdf,
+            rebase_pdf,
+            pdf_stamp,
             close_pdf,
+            save_draft,
+            load_draft,
+            delete_draft,
             load_session,
             save_session,
             save_popup,
@@ -401,7 +474,6 @@ pub fn run() {
             highlight_list,
             highlight_texts,
             pdf_outline,
-            set_outline,
             page_find,
             save_epub,
             book_highlights,
@@ -446,4 +518,21 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_loaded_ahead_goes_to_the_first_tab_only() {
+        let path = format!("{}/../fixtures/sample-one-page.pdf", env!("CARGO_MANIFEST_DIR"));
+        let mut docs = Docs::new();
+        let (ahead, _) = load_pdf(&mut docs, &path).unwrap();
+        let (first, pdf) = load_pdf(&mut docs, &path.to_uppercase()).unwrap();
+        assert_eq!(first, ahead);
+        pdf.taken = true;
+        assert_ne!(load_pdf(&mut docs, &path).unwrap().0, first);
+        assert_eq!(docs.len(), 2);
+    }
 }

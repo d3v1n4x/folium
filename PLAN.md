@@ -719,7 +719,7 @@ around each other) and every key of the window, including changing an accepted c
 looked at in the real app with made-up conflicts, dark and light.
 **User test:** with slice 26.
 
-## Slice 26: PDF changes per tab. State: todo
+## Slice 26: PDF changes per tab. State: verified
 Depends on: 25. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/pdf/outline.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/db.rs`,
 `src/pdf/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/tabs.ts`.
 **Build:** SPEC "The same file in several tabs", "Saving" and the sleep points, for PDF.
@@ -738,6 +738,21 @@ Depends on: 25. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/pdf/outline.rs`, `
   is not found is added again as new, never dropped.
 - A tab with a draft never goes because its file cannot be read or is missing, at waking or at startup: it stays asleep and a
   message says why.
+
+**Notes:**
+- `src/pdf/document.ts`, `PdfDocument`: one tab's document, one job at a time (`conflicts`, `resolve`, `save`, `follow`, `draft`,
+  `wake`); `PdfView` exposes the same (`follow` as `takeOver`, `wake` as the third argument of `open`). `src/pdf/changes.ts`: its logic
+  without Rust calls (merging, finding renumbered objects, packing a draft).
+- `main.ts`: `saveTab` runs one save at a time (load, conflicts, write, `tellTwins`); `keepDraft` / `dropDraft`. The `instanceof PdfView`
+  and `isEpub` checks mark what is still PDF only. `Entry` in `src/bookmarks.ts` has an optional `key`.
+- Rust `Pdf`: `file` is what is on disk (shared bytes), `data` what the document reads. Every load from bytes goes through `Pdf::load`.
+- Database version 4: table `drafts`, column `session.draft`; rows no tab refers to are deleted at startup.
+- A draft is JSON with the size and hash of the file: if the file still starts with those bytes, object numbers are trusted, otherwise
+  objects are found by place. Its row stays while the tab is awake, until save, discard or close; after a crash the tab returns to
+  its last sleep.
+- A change on a page that no longer exists keeps the tab asleep with a message: discard it or restore the file.
+- Memory, one 652 MB PDF (debug, all processes; `folium.exe` alone in brackets): nothing open 221 MB (12), one tab 865 (656), two tabs
+  906 (691), after a save with the other tab changed 930 (679), both asleep 256 (17).
 
 **Done:** Rust and frontend tests for all of the above, including save then reopen; all tests and the build pass; seen in the real
 app: two and three tabs, no conflict and conflict, Esc, discard in one tab only, quit with two conflicting tabs, sleep with a
