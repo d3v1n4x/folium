@@ -1,18 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Anchor, EPUB, type TocItem } from "../../vendor/foliate-js/epub.js";
+import type { Anchor, EPUB } from "../../vendor/foliate-js/epub.js";
 import * as CFI from "../../vendor/foliate-js/epubcfi.js";
 import { Overlayer } from "../../vendor/foliate-js/overlayer.js";
 import "../../vendor/foliate-js/paginator.js";
 import { showAddress } from "../address";
 import { hidePreview, type Row, showPreview } from "../annotations";
-import { type Entry, flatten } from "../bookmarks";
+import type { Entry } from "../bookmarks";
 import { History } from "../history";
+import type { Result } from "../merge";
 import { openEditor, openNote } from "../palette";
 import { findAll, Search } from "../search";
 import type { Place, Viewer } from "../viewer";
-import { type Docs, entryAt, inOrder, sectionDoc, textRange, textRects } from "./marks";
-import { anchoredChapters, stepsTo, tocFiles } from "./toc";
-import { hasDrm, scalable, scalableMarkup } from "./book";
+import { BookDocument, type Mark } from "./document";
+import { type Docs, entryAt, order, sectionDoc, textRange, textRects } from "./marks";
+import { anchorId, stepsTo } from "./toc";
 
 interface Paginator extends HTMLElement {
   open(book: EPUB): void;
@@ -25,56 +26,9 @@ interface Paginator extends HTMLElement {
 }
 interface Relocated { range: Range; index: number }
 interface Loaded { doc: Document; index: number }
-interface Stored { cfi: string; text: string; note: string }
-interface Mark extends Stored { id: number }
-/** What the tabs on one book share: its highlights and whether they are saved. */
-interface Shared {
-  path: string;
-  hash: string;
-  refs: number;
-  dirty: boolean;
-  /** Counts the changes, to tell whether one was made during a save. */
-  edits: number;
-  /** The last save, over once it settles: two at once would write the same temporary file. */
-  saving: Promise<void>;
-  marks: Mark[];
-  nextId: number;
-  /** The table of contents as edited, and whether it differs from the file's. */
-  toc?: Entry[];
-  tocDirty: boolean;
-  /** Entries of the book this app has rewritten since a tab first opened it. */
-  written: Map<string, string>;
-}
 interface Match { index: number; cfi: string }
 /** Elements that start a new line of text. */
 const BLOCKS = "address,article,aside,blockquote,br,caption,dd,div,dl,dt,figcaption,figure,footer,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,td,th,tr,ul";
-
-const entries = (items: TocItem[]): Entry[] =>
-  items.map(({ label, href, subitems }) => ({ title: label ?? "", href, children: entries(subitems ?? []) }));
-const books = new Map<string, Shared>();
-
-/** What is shared about the book opened as `id`, held until `release`. */
-async function share(id: number, path: string): Promise<Shared> {
-  const key = path.toLowerCase();
-  if (!books.has(key)) {
-    const { hash, highlights } = await invoke<{ hash: string; highlights: Stored[] }>("book_highlights", { id, path });
-    const marks = highlights.map((mark, id) => ({ ...mark, id }));
-    // Another tab may have loaded it in the meantime.
-    if (!books.has(key)) {
-      books.set(key, {
-        path, hash, refs: 0, dirty: false, edits: 0, saving: Promise.resolve(),
-        marks, nextId: marks.length, tocDirty: false, written: new Map(),
-      });
-    }
-  }
-  const shared = books.get(key)!;
-  shared.refs++;
-  return shared;
-}
-
-function release(shared: Shared) {
-  if (--shared.refs === 0) books.delete(shared.path.toLowerCase());
-}
 
 /** Green under the words; the colours come from the stylesheet, which knows about inversion. */
 function paint(rects: Iterable<DOMRect>, { selected }: { selected?: boolean } = {}): SVGElement {
@@ -116,42 +70,6 @@ const MAX_ZOOM = 4;
 /** Events inside a page do not reach the app's listeners, so they are repeated on the view. */
 const FORWARDED = ["keydown", "keyup", "mousedown", "mouseup", "mousemove", "wheel", "contextmenu"];
 
-interface OpenedBook { id: number; entries: [name: string, size: number][] }
-
-/** The book, and a way to read its files as they are now. */
-async function readBook({ id, entries }: OpenedBook, path: string) {
-  const files = new Map(entries.map(([name, size], index) => [name, { index, size }]));
-  const load = (name: string) => {
-    const file = files.get(name);
-    return file ? invoke<ArrayBuffer>("book_entry", { id, index: file.index }) : null;
-  };
-  const loadText = async (name: string) => {
-    const written = books.get(path.toLowerCase())?.written.get(name);
-    if (written !== undefined) return written;
-    const data = await load(name);
-    return data && new TextDecoder().decode(data);
-  };
-  const loadBlob = async (name: string, type?: string) => {
-    const data = await load(name);
-    return data && new Blob([data], { type });
-  };
-  const getSize = (name: string) => files.get(name)?.size ?? 0;
-
-  if (files.has("META-INF/rights.xml") || hasDrm((await loadText("META-INF/encryption.xml")) ?? "")) {
-    throw new Error("DRM-protected EPUB is not supported");
-  }
-  const book = await new EPUB({ loadText, loadBlob, getSize }).init();
-  if (!book.sections.length) throw new Error("This EPUB has no pages");
-  book.transformTarget.addEventListener("data", (e) => {
-    const { detail } = e as CustomEvent<{ data: unknown; type: string }>;
-    const transform =
-      detail.type === "text/css" ? scalable : /x?html/.test(detail.type) ? scalableMarkup : undefined;
-    if (!transform) return;
-    detail.data = Promise.resolve(detail.data).then((data) => (typeof data === "string" ? transform(data) : data));
-  });
-  return { book, read: loadText };
-}
-
 /** Two pages of one EPUB side by side. The position is the CFI of what is on screen. */
 export class EpubView implements Viewer {
   readonly el = document.createElement("div");
@@ -168,24 +86,30 @@ export class EpubView implements Viewer {
   onMove = () => {};
   /** Called after a book got or lost unsaved changes. */
   static onDirty = () => {};
-  private selected?: number;
+  private selected?: Mark;
   /** The loaded section and the layer its highlights are drawn on. */
-  private page?: Loaded & { overlayer: Overlayer; drawn: (number | string)[] };
+  private page?: Loaded & { overlayer: Overlayer; drawn: string[] };
+  /** Reports that the page is drawn. */
+  private drawn = () => {};
   /** Section documents, parsed for looking things up in them. */
   private readonly docs: Docs = new Map();
   private search?: Search<Match>;
 
-  private constructor(
-    private readonly id: number,
-    private readonly book: EPUB,
-    private readonly read: (name: string) => Promise<string | null>,
-    private readonly shared: Shared,
-    private readonly onError: (message: string) => void,
-  ) {
+  private constructor(private readonly doc: BookDocument, private readonly onError: (message: string) => void) {
     this.el.className = "epub";
     this.el.tabIndex = -1;
-    // The section on screen stays loaded while the view is off it, so coming back only has to lay it out.
-    for (const section of book.sections) {
+    doc.onDirty = () => EpubView.onDirty();
+    doc.onReload = (other) => (other ? this.reload() : this.draw());
+    this.keepSection();
+  }
+
+  private get book() {
+    return this.doc.book;
+  }
+
+  /** The section on screen stays loaded while the view is off it, so coming back only has to lay it out. */
+  private keepSection() {
+    for (const section of this.book.sections) {
       const { load, unload } = section;
       let source: ReturnType<typeof load> | undefined;
       section.load = () => (source ??= load());
@@ -197,24 +121,28 @@ export class EpubView implements Viewer {
     }
   }
 
-  static async open(path: string, onError: (message: string) => void): Promise<EpubView> {
-    const opened = await invoke<OpenedBook>("open_book", { path });
-    // Finding the highlights hashes the whole book; meanwhile its contents are read.
-    const sharing = share(opened.id, path);
+  /** With a `draft` the tab slept with unsaved changes, which come back. */
+  static async open(path: string, onError: (message: string) => void, draft?: string): Promise<EpubView> {
+    const doc = await BookDocument.open(path);
     try {
-      const [shared, { book, read }] = await Promise.all([sharing, readBook(opened, path)]);
-      return new EpubView(opened.id, book, read, shared, onError);
+      if (draft !== undefined) await doc.wake(draft);
     } catch (error) {
-      void sharing.then(release, () => {});
-      void invoke("close_book", { id: opened.id });
+      doc.close();
       throw error;
     }
+    return new EpubView(doc, onError);
   }
 
   mount(parent: HTMLElement, place: Place = this.place()) {
     this.zoom = place.zoom;
     this.cfi = place.cfi ?? undefined;
     parent.append(this.el);
+    this.layOut();
+    this.el.focus();
+    return new Promise<void>((resolve) => (this.drawn = resolve));
+  }
+
+  private layOut() {
     const pages = document.createElement("foliate-paginator") as Paginator;
     this.pages = pages;
     pages.addEventListener("load", (e) => this.prepare((e as CustomEvent<{ doc: Document; index: number }>).detail));
@@ -232,21 +160,23 @@ export class EpubView implements Viewer {
     });
     pages.open(this.book);
     this.el.append(pages);
-    this.el.focus();
     const target = this.cfi ? this.book.resolveCFI(this.cfi) : this.start();
-    return new Promise<void>((resolve) => {
-      void this.goto(target)
-        ?.then(() => {
-          // Laid out by now, so the fonts it needs are known; `ready` alone would always take a frame.
-          const fonts = this.page?.doc.fonts;
-          return fonts?.status === "loading" ? fonts.ready : undefined;
-        })
-        .then(() => this.pages === pages && resolve());
-    });
+    void this.goto(target)
+      ?.then(() => {
+        // Laid out by now, so the fonts it needs are known; `ready` alone would always take a frame.
+        const fonts = this.page?.doc.fonts;
+        return fonts?.status === "loading" ? fonts.ready : undefined;
+      })
+      .then(() => this.pages === pages && this.drawn());
   }
 
   /** A page frame cannot leave the document and come back, so the paginator is rebuilt on every mount. */
   unmount() {
+    this.clear();
+    this.el.remove();
+  }
+
+  private clear() {
     this.leaving = true;
     if (this.pages?.getContents().length) this.pages.destroy();
     this.leaving = false;
@@ -254,17 +184,26 @@ export class EpubView implements Viewer {
     this.page = undefined;
     hidePreview();
     this.el.replaceChildren();
-    this.el.remove();
     showAddress();
+  }
+
+  /** Another program wrote the book: shows it as it is now, at the same place. */
+  private reload() {
+    const mounted = this.pages !== undefined;
+    const focused = this.el.contains(document.activeElement);
+    this.clear();
+    this.docs.clear();
+    this.keepSection();
+    if (!mounted) return;
+    this.layOut();
+    if (focused) this.el.focus();
   }
 
   close() {
     if (this.closed) return;
     this.closed = true;
     this.unmount();
-    release(this.shared);
-    this.book.destroy();
-    void invoke("close_book", { id: this.id });
+    this.doc.close();
   }
 
   place(): Place {
@@ -278,48 +217,36 @@ export class EpubView implements Viewer {
   }
 
   get dirty() {
-    return this.shared.dirty || this.shared.tocDirty;
+    return this.doc.dirty;
   }
 
   save(force: boolean) {
-    const saved = this.shared.saving.then(() => this.write(force));
-    this.shared.saving = saved.catch(() => {});
-    return saved;
+    return this.doc.save(force);
   }
 
-  private async write(force: boolean) {
-    const { shared } = this;
-    if (!this.dirty) return;
-    const { edits } = shared;
-    if (shared.tocDirty) await this.writeToc(force);
-    // Also after a change to the file alone, so the stored hash follows it.
-    const highlights = shared.marks.map(({ cfi, text, note }) => ({ cfi, text, note }));
-    await invoke("save_highlights", { path: shared.path, hash: shared.hash, highlights });
-    // A change made meanwhile may have come too late for it.
-    if (shared.edits === edits) shared.dirty = shared.tocDirty = false;
-    EpubView.onDirty();
+  conflicts() {
+    return this.doc.conflicts();
   }
 
-  /** Writes the table of contents, and the ids new bookmarks need, into the book. */
-  private async writeToc(force: boolean) {
-    const { shared } = this;
-    const tree = shared.toc!;
-    const files = { ...(await anchoredChapters(this.read, tree)), ...(await tocFiles(this.read, tree)) };
-    shared.hash = await invoke<string>("save_epub", { path: shared.path, hash: shared.hash, force, files });
-    for (const [name, content] of Object.entries(files)) shared.written.set(name, content);
-    this.docs.clear();
+  resolve(results: Result[]) {
+    return this.doc.resolve(results);
+  }
+
+  takeOver(from: EpubView) {
+    return this.doc.follow(from.doc);
+  }
+
+  draft() {
+    return this.doc.draft();
   }
 
   async outline() {
-    const tree = (this.shared.toc ??= entries(this.book.toc ?? []));
+    const tree = await this.doc.outline();
     return { tree, current: this.cfi ? await entryAt(this.book, tree, this.cfi, this.docs) : null };
   }
 
-  async setOutline(tree: Entry[]) {
-    this.shared.toc = tree;
-    this.shared.tocDirty = true;
-    this.shared.edits++;
-    EpubView.onDirty();
+  setOutline(tree: Entry[]) {
+    return this.doc.setOutline(tree);
   }
 
   /** A bookmark at the top of the page: its element gets an invisible id when saved. */
@@ -334,11 +261,8 @@ export class EpubView implements Viewer {
     const words = element.textContent!.replace(/\s+/g, " ").trim().normalize("NFC");
     const title = words.length > 60 ? `${words.slice(0, 60).trimEnd()}…` : words || "Bookmark";
     const steps = stepsTo(element);
-    // A second bookmark on the same element, before a save, shares the id the first one asked for.
-    const pending = flatten(this.shared.toc ?? []).find(
-      ({ entry: { anchor } }) => anchor?.path === path && anchor.steps.join() === steps.join(),
-    )?.entry.anchor?.id;
-    const id = element.getAttribute("id") ?? pending ?? `folium-${Date.now().toString(36)}`;
+    const own = element.getAttribute("id");
+    const id = own || anchorId(doc, steps);
     const at = doc.createRange();
     at.selectNodeContents(element);
     const start = textRange(at) ?? at;
@@ -347,7 +271,7 @@ export class EpubView implements Viewer {
       title,
       href: `${path}#${id}`,
       cfi: CFI.joinIndir(base, CFI.fromRange(start)),
-      anchor: element.getAttribute("id") ? undefined : { path, steps, id },
+      anchor: own ? undefined : { path, steps, id },
       children: [],
     };
   }
@@ -438,58 +362,56 @@ export class EpubView implements Viewer {
     const text = selection.toString().replace(/\s+/g, " ").trim().normalize("NFC");
     const add = (note: string) => {
       selection.removeAllRanges();
-      this.shared.marks.push({ id: this.shared.nextId++, cfi, text, note });
-      this.changed();
+      void this.change(this.doc.add({ cfi, text, note }));
     };
     if (withNote) openEditor("", add, () => this.el.focus());
     else add("");
   }
 
   editNote() {
-    const mark = this.shared.marks.find((m) => m.id === this.selected);
+    const mark = this.selected && this.doc.current(this.selected);
     if (!mark) return;
     openEditor(mark.note, (note) => {
-      if (note === mark.note) return;
-      mark.note = note;
-      this.changed();
+      if (note !== mark.note) void this.change(this.doc.setNote(mark, note));
     }, () => this.el.focus());
   }
 
   deleteSelected() {
-    if (this.selected !== undefined) this.remove(this.selected);
+    if (this.selected) this.remove(this.selected);
   }
 
-  private remove(id: number) {
-    const i = this.shared.marks.findIndex((m) => m.id === id);
-    if (i < 0) return;
-    if (this.selected === id) this.selected = undefined;
+  private remove(mark: Mark) {
     hidePreview();
-    this.shared.marks.splice(i, 1);
-    this.changed();
+    void this.change(this.doc.remove(mark));
   }
 
   async highlights(): Promise<Row[]> {
-    return inOrder(this.shared.marks).map(({ id, cfi, text, note }) => ({
-      text: () => text,
-      note,
-      go: () => this.jump(this.book.resolveCFI(cfi)),
-      remove: () => this.remove(id),
+    return this.doc.marks().sort(order).map((mark) => ({
+      text: () => mark.text,
+      note: mark.note,
+      go: () => this.jump(this.book.resolveCFI(mark.cfi)),
+      remove: () => this.remove(mark),
     }));
   }
 
-  private changed() {
-    this.shared.dirty = true;
-    this.shared.edits++;
+  /** Shows a change once it is made. */
+  private async change(made: Promise<void>) {
+    try {
+      await made;
+    } catch (error) {
+      return this.onError(String(error));
+    }
     this.draw();
-    EpubView.onDirty();
   }
 
   private draw() {
+    // It may have another key by now, or be gone.
+    this.selected = this.selected && this.doc.current(this.selected);
     const page = this.page;
     if (!page) return;
     for (const key of page.drawn) page.overlayer.remove(key);
     page.drawn = [];
-    const add = (key: number | string, cfi: string, draw: typeof paint, options?: { selected: boolean }) => {
+    const add = (key: string, cfi: string, draw: typeof paint, options?: { selected: boolean }) => {
       try {
         const { index, anchor } = this.book.resolveCFI(cfi);
         if (index !== page.index || typeof anchor !== "function") return;
@@ -504,12 +426,12 @@ export class EpubView implements Viewer {
     // Matches first, so that a click goes to a highlight under one.
     this.search?.units[page.index]?.forEach((match, i) =>
       add(`find-${i}`, match.cfi, paintMatch, { selected: match === this.search!.current }));
-    for (const { id, cfi } of this.shared.marks) add(id, cfi, paint, { selected: id === this.selected });
+    for (const { key, cfi } of this.doc.marks()) add(key, cfi, paint, { selected: key === this.selected?.key });
   }
 
   private markAt({ clientX: x, clientY: y }: MouseEvent): Mark | undefined {
-    const [id] = this.page?.overlayer.hitTest({ x, y }) ?? [];
-    return this.shared.marks.find((m) => m.id === id);
+    const [key] = this.page?.overlayer.hitTest({ x, y }) ?? [];
+    return key === undefined ? undefined : this.doc.marks().find((mark) => mark.key === key);
   }
 
   private start(): Anchor {
@@ -602,8 +524,8 @@ export class EpubView implements Viewer {
       if (link) e.preventDefault(); // a page must never navigate or open a window by itself
       if (e.type !== "click" || !doc.getSelection()!.isCollapsed) return;
       const mark = this.markAt(e);
-      if (mark?.id !== this.selected) {
-        this.selected = mark?.id;
+      if (mark?.key !== this.selected?.key) {
+        this.selected = mark;
         this.draw();
       }
       if (e.ctrlKey && mark?.note && !link?.external) {

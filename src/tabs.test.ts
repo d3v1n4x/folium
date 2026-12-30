@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Tabs, heldByAnother, openTab, tabNames, unsaved, unused } from "./tabs";
+import { Tabs, openTab, tabNames, unsaved, unused } from "./tabs";
 
 it("numbers tabs with equal file names", () => {
   expect(tabNames(["C:\\a\\x.pdf", "C:\\y.pdf", "D:\\b\\X.pdf"])).toEqual(["x.pdf (1)", "y.pdf", "X.pdf (2)"]);
@@ -43,13 +43,6 @@ describe("sleep", () => {
     expect(unsaved({ draft: 3 })).toBe(true);
     expect(unsaved({ view: { dirty: true } })).toBe(true);
     expect(unsaved({ view: { dirty: false }, draft: 3 })).toBe(false);
-  });
-
-  it("leaves the unsaved changes to another loaded tab on the file only", () => {
-    const tab = { path: "C:\\a.pdf", view };
-    expect(heldByAnother([tab], tab)).toBe(false);
-    expect(heldByAnother([tab, { path: "C:\\a.pdf" }, { path: "C:\\b.pdf", view }], tab)).toBe(false);
-    expect(heldByAnother([tab, { path: "c:\\A.PDF", view }], tab)).toBe(true);
   });
 });
 

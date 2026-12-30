@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { inOrder } from "./marks";
+import { order } from "./marks";
 
 it("lists highlights in reading order, not in the order they were made", () => {
   const marks = [
@@ -8,5 +8,5 @@ it("lists highlights in reading order, not in the order they were made", () => {
     "epubcfi(/6/4!/4/2,/1:30,/1:34)",
     "epubcfi(/6/4!/4/2,/1:4,/1:9)",
   ].map((cfi) => ({ cfi }));
-  expect(inOrder(marks)).toEqual([marks[3], marks[2], marks[1], marks[0]]);
+  expect([...marks].sort(order)).toEqual([marks[3], marks[2], marks[1], marks[0]]);
 });

@@ -760,7 +760,7 @@ locked file, the app killed and started again, the file changed while asleep; me
 here.
 **User test:** one PDF in two tabs: change different highlights, save, look at the other; change the same note in both, save both.
 
-## Slice 27: EPUB changes per tab. State: todo
+## Slice 27: EPUB changes per tab. State: verified
 Depends on: 26. Files: `src/epub/view.ts`, `src/epub/marks.ts`, `src/epub/toc.ts`, `src/bookmarks.ts`, `src/main.ts`,
 `src-tauri/src/epub.rs`, `src-tauri/src/db.rs`.
 **Build:** the same as slice 26, for EPUB.
@@ -769,6 +769,18 @@ Depends on: 26. Files: `src/epub/view.ts`, `src/epub/marks.ts`, `src/epub/toc.ts
 - Highlights are only in the database, bookmarks only in the file: one Ctrl+S resolves the conflicts of both before writing either.
 - Now no format saves before sleeping: remove that from `sleepTabs`, with `refused`, `autosave` and `settling` if nothing else
   needs them, the messages, and the words about it in `CLAUDE.md` and `README.md`.
+
+**Notes:**
+- `src/document.ts`, `TabDocument<T>`: shared base for PDF and EPUB (job queue, `dirty`, `outline`, `conflicts`, `resolve`); a subclass
+  gives `rules`, `compare`, `savedOutline`, `words`, `rebase`. `src/changes.ts`: the shared logic. `BookDocument` in
+  `src/epub/document.ts` is the counterpart of `PdfDocument`.
+- `Viewer` now requires `conflicts`, `resolve`, `takeOver` and `draft`; `main.ts` treats the formats alike. `isEpub` there only picks the
+  view and blocks PDF-only commands.
+- What is saved of an EPUB is shared per path in the `books` map of `src/epub/document.ts`: a tab moving to a new file (slice 34) must
+  change its entry there.
+- A save with bookmark changes reads the book afresh from disk; one with highlights only never touches the file.
+- New bookmark ids are fixed by position (`folium-1-28`), so two tabs that bookmark one element share the id.
+- Known limit: EPUB highlights are stored by position, so text inserted before one by another program moves it.
 
 **Done:** tests as in slice 26; all tests and the build pass; seen in the real app with an EPUB in two tabs, asleep and awake.
 **User test:** as slice 26, with an EPUB; leave a tab with changes for over 5 minutes.

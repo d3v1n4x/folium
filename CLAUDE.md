@@ -20,8 +20,7 @@ Run `npm install` first.
 ## Notes
 - Data lives in `%APPDATA%\folium`. Debug builds use `FOLIUM_DATA_DIR` instead when it is set: use it for automated
   runs so the real session is left alone.
-- Ctrl+S rewrites the open file (an EPUB only after a bookmark change); until slice 27 is done, so does a tab with unsaved
-  changes when it goes to sleep. Test saving on copies.
+- Ctrl+S rewrites the open file (an EPUB only after a bookmark change). Test saving on copies.
 - Rust tests read files in `fixtures/` by name; put them back if a manual test moved or renamed them.
 - Changes to the contents of files in `fixtures/` do not matter: commit them along with the rest, without asking or
   mentioning them.

@@ -79,6 +79,18 @@ describe("saving", () => {
     expect((await book.reopen())[0].href).toBe(`${anchor.path}#folium-1`);
   });
 
+  it("points a new bookmark at the id its element got meanwhile, and gives no id twice", async () => {
+    const book = make("3.0", { nav: true });
+    const path = "OPS/text/ch 1.xhtml";
+    book.files.set(path, chapter.replace("<h1>", '<h1 id="own">').replace("<p>", '<p>Mới</p><p id="folium-1-1">'));
+    const at = (n: number) => ({ path, steps: [1, n], id: `folium-1-${n}` });
+    const tree = [0, 1].map((n) => ({ ...entry("x", `${path}#folium-1-${n}`), anchor: at(n) }));
+    const before = book.files.get(path);
+    await book.save(tree);
+    expect((await book.reopen()).map(({ href }) => href)).toEqual([`${path}#own`, `${path}#folium-1-1`]);
+    expect(book.files.get(path)).toBe(before);
+  });
+
   it("writes paths as the file that holds them sees them", () => {
     expect(relative("OPS/nav.xhtml", "OPS/text/ch 1.xhtml#a")).toBe("text/ch%201.xhtml#a");
     expect(relative("OPS/nav/nav.xhtml", "OPS/text/c.xhtml")).toBe("../text/c.xhtml");

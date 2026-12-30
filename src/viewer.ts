@@ -1,5 +1,6 @@
 import type { Row } from "./annotations";
 import type { Entry } from "./bookmarks";
+import type { Conflict, Result } from "./merge";
 
 /** Where a file is being read. `x` is the horizontal scroll as a fraction of the content width. */
 export interface Place {
@@ -39,6 +40,13 @@ export interface Viewer {
   readonly dirty: boolean;
   /** Writes the unsaved changes; rejects with "changed" when another program wrote the file and `force` is off. */
   save(force: boolean): Promise<void>;
+  /** What was changed differently here and in the file; to be settled with `resolve` before a save. */
+  conflicts(): Promise<Conflict[]>;
+  resolve(results: Result[]): Promise<void>;
+  /** Takes over what another tab on the file saved. */
+  takeOver(from: Viewer): Promise<void>;
+  /** The unsaved changes as text, to open the file with later. */
+  draft(): Promise<string>;
   /** Highlights the selected text, after asking for its note when wanted. */
   highlight(withNote: boolean): void;
   editNote(): void;

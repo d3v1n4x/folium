@@ -3,7 +3,7 @@ import { showAddress } from "../address";
 import { hidePreview, type Row, showPreview } from "../annotations";
 import { type Entry, flatten } from "../bookmarks";
 import { History } from "../history";
-import type { Conflict, Result } from "../merge";
+import type { Result } from "../merge";
 import { openEditor, openNote } from "../palette";
 import { Search } from "../search";
 import type { Place, Viewer } from "../viewer";
@@ -206,8 +206,7 @@ export class PdfView implements Viewer {
     return this.doc.save(force);
   }
 
-  /** What was changed differently here and in the file; to be settled with `resolve` before a save. */
-  conflicts(): Promise<Conflict[]> {
+  conflicts() {
     return this.doc.conflicts();
   }
 
@@ -215,12 +214,10 @@ export class PdfView implements Viewer {
     return this.doc.resolve(results);
   }
 
-  /** Takes over what another tab on the file saved. */
   takeOver(from: PdfView) {
     return this.doc.follow(from.doc);
   }
 
-  /** The unsaved changes as text, to `open` the file with later. */
   draft() {
     return this.doc.draft();
   }

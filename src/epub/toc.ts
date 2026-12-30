@@ -1,4 +1,4 @@
-import type { Entry } from "../bookmarks";
+import { type Entry, flatten } from "../bookmarks";
 
 const XHTML = "http://www.w3.org/1999/xhtml";
 const OPS = "http://www.idpf.org/2007/ops";
@@ -133,27 +133,38 @@ export function stepsTo(el: Element): number[] {
   return steps;
 }
 
-/** Chapters with the ids that new bookmarks point at; one that cannot be rewritten safely is left alone. */
+/** The id a new bookmark gives its element: the same from every tab. */
+export function anchorId(doc: Document, steps: number[]): string {
+  let id = `folium-${steps.join("-")}`;
+  while (doc.getElementById(id)) id += "x"; // of an element that was there before the chapter changed
+  return id;
+}
+
+/**
+ * Chapters with the ids that new bookmarks point at; one that cannot be rewritten safely is left alone. An entry whose
+ * element has an id by now points at that one.
+ */
 export async function anchoredChapters(read: Read, tree: Entry[]): Promise<Record<string, string>> {
-  const wanted = new Map<string, NonNullable<Entry["anchor"]>[]>();
-  const walk = (entries: Entry[]) => {
-    for (const { anchor, children } of entries) {
-      if (anchor) wanted.set(anchor.path, [...(wanted.get(anchor.path) ?? []), anchor]);
-      walk(children);
-    }
-  };
-  walk(tree);
+  const wanted = new Map<string, Entry[]>();
+  for (const { entry } of flatten(tree)) {
+    const path = entry.anchor?.path;
+    if (path !== undefined) wanted.set(path, [...(wanted.get(path) ?? []), entry]);
+  }
   const out: Record<string, string> = {};
-  for (const [path, anchors] of wanted) {
+  for (const [path, entries] of wanted) {
     const source = await read(path);
     const encoding = source?.match(/^<\?xml[^>]*encoding\s*=\s*["']([^"']*)/)?.[1];
     if (!source || (encoding && !/^utf-?8$/i.test(encoding))) continue;
     const doc = new DOMParser().parseFromString(source, "application/xhtml+xml");
     if (doc.getElementsByTagName("parsererror").length) continue;
     let changed = false;
-    for (const { steps, id } of anchors) {
+    for (const entry of entries) {
+      const { steps, id } = entry.anchor!;
+      if (doc.getElementById(id)) continue; // another tab has saved a bookmark on it
       const el = elementAt(doc, steps);
-      if (el && !el.getAttribute("id")) {
+      const own = el?.getAttribute("id");
+      if (own) entry.href = `${path}#${own}`;
+      else if (el) {
         el.setAttribute("id", id);
         changed = true;
       }

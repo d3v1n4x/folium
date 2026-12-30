@@ -1,9 +1,19 @@
 import type { EPUB } from "../../vendor/foliate-js/epub.js";
 import * as CFI from "../../vendor/foliate-js/epubcfi.js";
 import { type Entry, flatten } from "../bookmarks";
+import type { Rules } from "../merge";
 
-/** The highlights in reading order. */
-export const inOrder = <M extends { cfi: string }>(marks: M[]) => [...marks].sort((a, b) => CFI.compare(a.cfi, b.cfi));
+/** The passage as a CFI, its words and the note. */
+export interface Highlight { cfi: string; text: string; note: string }
+
+/** In reading order. */
+export const order = (a: { cfi: string }, b: { cfi: string }) => CFI.compare(a.cfi, b.cfi);
+
+export const RULES: Required<Rules<Highlight>> = {
+  same: (a, b) => a.note === b.note,
+  // Without the ids it mentions: elements get one when a bookmark on them is saved.
+  place: ({ cfi }) => cfi.replace(/\[(?:\^.|[^\]^])*\]/g, ""),
+};
 
 /** The same range with both ends on text, which is all a CFI can record; null when it holds only spaces. */
 export function textRange(range: Range): Range | null {
