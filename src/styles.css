@@ -47,9 +47,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .inverted .epub { filter: invert(1); --mark: #f0f; --mark-edge: #f8f; --match: #04f; --match-current: #08f; }
 
 /* A text file, in the colours of the theme. Typing or not, the editor draws the selection itself. */
-.source { --text: #000; --name: #060; --value: #a40; --faint: #777; --broken: #c00; --selected: #bdf; --match: #fe6; --match-current: #f93; }
+.source { --text: #000; --name: #060; --value: #a40; --faint: #777; --code: #eee; --broken: #c00; --selected: #bdf; --match: #fe6; --match-current: #f93; }
 @media (prefers-color-scheme: dark) {
-  .source { --text: #6f6; --name: #fff; --value: #fd8; --faint: #8a8; --broken: #f66; --selected: #265; --match: #640; --match-current: #a50; }
+  .source { --text: #6f6; --name: #fff; --value: #fd8; --faint: #8a8; --code: #121; --broken: #f66; --selected: #265; --match: #640; --match-current: #a50; }
 }
 .source .cm-editor { height: 100%; outline: none; color: var(--text); font-size: calc(var(--zoom, 1) * 13px); }
 .source .cm-scroller { outline: none; font-family: inherit; font-variant-ligatures: none; line-height: 1.6; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); }
@@ -66,6 +66,34 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .tok-string, .tok-number, .tok-bool, .tok-atom, .tok-keyword, .tok-link, .tok-url { color: var(--value); }
 .tok-punctuation, .tok-meta, .tok-comment { color: var(--faint); }
 .tok-invalid { color: var(--broken); }
+
+/* Formatted Markdown. A ghost is markup that keeps its room. Widths are counted in `ch`, so nothing within a line may make a character wider. */
+.source .md-ghost, .source .md-ghost * { color: transparent; }
+.md-h1 { font-size: 1.7em; }
+.md-h2 { font-size: 1.4em; }
+.md-h3 { font-size: 1.2em; }
+.md-link { text-decoration: underline; text-underline-offset: 3px; }
+.md-strike { text-decoration: line-through; }
+.md-code, .md-inline-code { background-color: var(--code); }
+/* Closes the seams between lines of a fractional height. */
+.md-code { box-shadow: 0 1px var(--code); }
+.source .md-indent { padding-left: calc(20px + var(--indent)); text-indent: calc(-1 * var(--indent)); }
+.md-quote { background-repeat: no-repeat; background-size: 2px 100%; }
+.md-bullet { color: var(--faint); }
+.md-box { position: relative; display: inline-block; width: 3ch; height: 1em; vertical-align: -0.1em; }
+.md-box::before { content: ""; position: absolute; inset: 0 auto 0 1ch; box-sizing: border-box; width: 1em; border: 1px solid var(--faint); }
+.md-ticked::before { background: linear-gradient(var(--text), var(--text)) center / 60% 60% no-repeat; }
+/* Every row shares its room in the same way, so the columns stay in line without a table element. */
+.source .md-row { display: flex; text-indent: 0; }
+.md-cell { min-width: 0; padding: 0 1ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-cell:not(.md-next) { padding-left: 0; }
+.md-next { border-left: 1px solid var(--faint); }
+.md-head .md-cell { font-weight: bold; }
+.source .md-rule { position: relative; overflow: hidden; white-space: pre; }
+.md-rule::after { content: ""; position: absolute; top: 50%; left: calc(20px + var(--indent, 0ch)); width: min(100% - 40px - var(--indent, 0ch), var(--width)); border-top: 1px solid var(--faint); }
+.md-picture img { max-width: 100%; height: auto; vertical-align: bottom; }
+.md-below { display: block; text-indent: 0; }
+.md-missing { color: var(--faint); }
 
 .text { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; opacity: 0.3; }
 .text span { position: absolute; z-index: 1; white-space: pre; transform-origin: 0 0; color: transparent; font-family: sans-serif; }

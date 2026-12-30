@@ -1,3 +1,9 @@
+import { Facet } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+
+/** Finds the web address of an element that does not show it. */
+export const linkFinder = Facet.define<(view: EditorView, el: Element) => string | undefined>();
+
 /** The web address in a line of text that covers the character at `offset`. */
 export function linkAt(line: string, offset: number): string | undefined {
   for (const { 0: found, index } of line.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {

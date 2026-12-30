@@ -81,6 +81,21 @@ pub fn save(path: &str, hash: &str, force: bool, encoding: Encoding, text: &str)
     Ok(content_hash(&bytes))
 }
 
+/// The bytes of a picture shown in the text file `file`. Never by a network path: that would reach out to a server that
+/// the text names.
+pub fn picture(file: &str, path: &str) -> Result<Vec<u8>, String> {
+    let slash = |c| c == Some('/') || c == Some('\\');
+    let mut start = path.chars();
+    if path.contains('?') || (slash(start.next()) && slash(start.next())) {
+        return Err("not a path on this computer".into());
+    }
+    let path = Path::new(file).parent().unwrap_or(Path::new("")).join(path);
+    if !path.is_file() {
+        return Err("not found".into());
+    }
+    fs::read(path).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +128,35 @@ mod tests {
         }
         assert_eq!(Encoding::Utf16Le.encode("ế"), b"\xFF\xFE\xBF\x1E");
         assert_eq!(Encoding::Utf16Be.encode("ế"), b"\xFE\xFF\x1E\xBF");
+    }
+
+    #[test]
+    fn reads_pictures_beside_the_file_and_nothing_from_the_network() {
+        let path = at("picture", b"bytes");
+        let dir = Path::new(&path).parent().unwrap();
+        let name = Path::new(&path).file_name().unwrap().to_str().unwrap();
+        let file = dir.join("a.md");
+        let file = file.to_str().unwrap();
+        let folder = dir.file_name().unwrap().to_str().unwrap();
+        for found in [name.to_string(), format!("./{name}"), format!("../{folder}/{name}"), path.clone()] {
+            assert_eq!(picture(file, &found).unwrap(), b"bytes", "{found}");
+        }
+        // The same file by paths that go through a server or a device.
+        let shared = path.replacen(':', "$", 1);
+        for refused in [
+            format!(r"\\localhost\{shared}"),
+            format!("//localhost/{shared}"),
+            format!(r"\/localhost\{shared}"),
+            format!(r"\\?\{path}"),
+            format!(r"\??\{path}"),
+            format!(r"\\.\{path}"),
+            "missing.png".into(),
+            ".".into(),
+            String::new(),
+        ] {
+            assert!(picture(file, &refused).is_err(), "{refused}");
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -14,7 +14,7 @@ import type { Place, Viewer } from "../viewer";
 import { TextDocument, type Undo } from "./document";
 import { keepEndings } from "./endings";
 import { formatOf } from "./formats";
-import { linkAt } from "./links";
+import { linkAt, linkFinder } from "./links";
 
 interface Match { from: number; to: number }
 /** What a tab keeps while it sleeps, besides its unsaved changes. */
@@ -303,7 +303,11 @@ export class TextView implements Viewer {
     return this.doc.draft(this.editor.state);
   }
 
-  private linkUnder({ clientX: x, clientY: y }: MouseEvent) {
+  private linkUnder({ clientX: x, clientY: y, target }: MouseEvent) {
+    for (const find of this.editor.state.facet(linkFinder)) {
+      const url = find(this.editor, target as Element);
+      if (url) return url;
+    }
     const at = this.editor.posAtCoords({ x, y });
     if (at === null) return;
     const line = this.editor.state.doc.lineAt(at);

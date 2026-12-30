@@ -192,6 +192,15 @@ async fn open_text(path: String) -> Result<TextFile, String> {
     tauri::async_runtime::spawn_blocking(move || text::open(&path)).await.map_err(|e| e.to_string())?
 }
 
+/// A picture that the text file `file` shows.
+#[tauri::command]
+async fn open_picture(file: String, path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || text::picture(&file, &path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(tauri::ipc::Response::new)
+}
+
 /// Writes a text file and returns its new content hash.
 #[tauri::command]
 async fn save_text(path: String, hash: String, force: bool, encoding: Encoding, text: String) -> Result<String, String> {
@@ -518,6 +527,7 @@ pub fn run() {
             page_find,
             save_epub,
             open_text,
+            open_picture,
             save_text,
             book_highlights,
             save_highlights

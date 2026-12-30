@@ -82,6 +82,19 @@ it("starts typing on a click, but not at the end of a selection", async () => {
   expect([view.writing, view.selectedText()]).toEqual([true, null]);
 });
 
+it("opens the address behind a formatted link with Ctrl+click only", async () => {
+  const opened = vi.fn();
+  backend.open_link = ({ url }) => opened(url);
+  disk["a.md"] = "[**một**](https://a.vn/x)";
+  const view = await open("a.md");
+  const click = (init = {}) =>
+    editorOf(view).contentDOM.querySelector(".md-link *")!.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+  click(CTRL);
+  expect([opened.mock.calls, view.writing]).toEqual([[["https://a.vn/x"]], false]);
+  click();
+  expect([opened.mock.calls.length, view.writing]).toEqual([1, true]);
+});
+
 it("undoes, redoes and selects all, typing or not", async () => {
   const view = await open();
   for (const typing of [false, true]) {
