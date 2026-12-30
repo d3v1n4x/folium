@@ -220,6 +220,8 @@ export class EpubView implements Viewer {
     return this.doc.dirty;
   }
 
+  readonly secret = false;
+
   save(force: boolean) {
     return this.doc.save(force);
   }

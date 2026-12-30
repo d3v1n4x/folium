@@ -99,6 +99,8 @@ pub struct Db(Connection);
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         let mut db = Connection::open(path)?;
+        // What is deleted is overwritten: the notes of a PDF that has got a password must not stay in the file.
+        db.query_row("PRAGMA secure_delete = ON", [], |_| Ok(()))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS positions (path TEXT PRIMARY KEY, page INTEGER, part REAL, zoom REAL);
              CREATE TABLE IF NOT EXISTS session (ord INTEGER PRIMARY KEY, path TEXT, page INTEGER, part REAL, zoom REAL);
@@ -470,7 +472,10 @@ mod tests {
         db.delete_draft(two).unwrap();
         assert_eq!(drafts(&db), [Some(one), None, None], "a session stored before the draft went");
         assert!(db.save_draft(None, "b", "c").unwrap() > lost, "a number is not used twice");
+        db.delete_draft(one).unwrap();
         drop(db);
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == "chú".as_bytes()), "a deleted draft leaves nothing behind");
         std::fs::remove_file(file).unwrap();
     }
 }

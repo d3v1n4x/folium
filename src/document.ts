@@ -30,7 +30,12 @@ export abstract class TabDocument<T extends { note: string }> {
   protected abstract rebase(state: State<T>, keys: ReadonlyMap<string, string>): Promise<void>;
 
   get dirty() {
-    return this.pending > 0 || this.state.marks.size > 0 || this.state.outline !== undefined;
+    return this.pending > 0 || this.changed;
+  }
+
+  protected get changed() {
+    const { marks, outline, password } = this.state;
+    return marks.size > 0 || outline !== undefined || (password !== undefined && password.mine !== password.saved);
   }
 
   protected run<R>(job: () => Promise<R>): Promise<R> {
@@ -89,12 +94,12 @@ export abstract class TabDocument<T extends { note: string }> {
   resolve(results: Result[]) {
     return this.run(async () => {
       const { marks, outline: tree } = this.open!;
-      const { saved, outline } = this.state;
+      const { outline } = this.state;
       const values = marks.map((conflict, i) => noteResult(conflict, results[i]));
       const mine = tree?.resolve(results.slice(marks.length));
       const keys = new Map(marks.map(({ key }) => [key, savedKey(key, this.state.marks.get(key))]));
       await this.rebase({
-        saved,
+        ...this.state,
         marks: resolveItems(this.state.marks, marks, values, this.rules()),
         outline: mine ? changedOutline({ saved: outline!.saved, base: outline!.saved, mine, moves: [] }, mine) : outline,
       }, keys);

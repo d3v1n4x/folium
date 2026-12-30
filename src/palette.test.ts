@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { helpLines } from "./commands";
 import {
-  answered, ask, closeBox, dragsPopup, inside, keepCorners, matches, openChoice, openEditor, openHelp, openList, openNote,
+  answered, ask, askPassword, closeBox, dragsPopup, inside, keepCorners, matches, openChoice, openEditor, openHelp, openList, openNote,
   openSearch,
 } from "./palette";
 
@@ -119,6 +119,40 @@ it("keeps the keyboard in a question", async () => {
   await Promise.resolve();
   expect(document.activeElement).toBe(other);
   other.remove();
+});
+
+it("asks for a password again after a wrong one, hidden, until it is right", async () => {
+  const typed: string[] = [];
+  const asking = askPassword("Password for a.pdf", true, async (text) => {
+    typed.push(text);
+    if (text !== "right") return "Wrong password";
+  }, () => {});
+  const title = () => document.querySelector(".box p")!.textContent;
+  expect([title(), input().type]).toEqual(["Password for a.pdf", "password"]);
+  type("wrong");
+  press("Enter");
+  press("Enter"); // still being tried
+  await vi.waitFor(() => expect(title()).toBe("Wrong password"));
+  expect([typed, input().value]).toEqual([["wrong"], ""]);
+  type("right");
+  press("Enter");
+  await asking;
+  expect([typed, document.querySelector(".box")]).toEqual([["wrong", "right"], null]);
+});
+
+it("shows a new password while it is typed, and takes none with Esc", async () => {
+  const take = vi.fn(async () => {});
+  const asking = askPassword("New password", false, take, () => {});
+  expect([input().type, input().autocomplete]).toEqual(["text", "off"]);
+  type("x");
+  press("Escape");
+  await asking;
+  expect(take).not.toHaveBeenCalled();
+  await expect(Promise.all([
+    askPassword("Password", true, () => Promise.reject("gone"), () => {}),
+    Promise.resolve().then(() => press("Enter")),
+  ])).rejects.toBe("gone");
+  expect(document.querySelector(".box")).toBeNull();
 });
 
 /** `count` highlights, the texts asked for and what was done to them. */

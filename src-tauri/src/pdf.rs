@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     fs,
     io::Write,
+    ops::{Deref, DerefMut},
     sync::{Arc, mpsc},
     thread,
 };
@@ -16,22 +17,44 @@ use crate::{db::content_hash, files};
 use mupdf::{
     Colorspace, DestinationKind, Document, Matrix, Point, Quad, TextPageFlags,
     color::AnnotationColor,
-    pdf::{PdfAnnotation, PdfAnnotationType, PdfDocument, PdfPage, PdfWriteOptions},
+    pdf::{Encryption, PdfAnnotation, PdfAnnotationType, PdfDocument, PdfPage, PdfWriteOptions},
 };
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+
+/// The error of opening a file whose password is not known, or not the one given.
+pub const LOCKED: &str = "password";
+
+/// Bytes of the longest password MuPDF can write.
+const MAX_PASSWORD: usize = 127;
 
 /// Upper bound for one rendered page, so a huge page or zoom cannot exhaust memory.
 const MAX_PIXELS: f32 = 32_000_000.0;
+
+/// A password. The frontend only gets the number: the password itself stays out of drafts, the database and messages.
+#[derive(Clone)]
+pub struct Password {
+    pub number: usize,
+    pub text: String,
+}
+
+/// What a file holds and the password it needs, if it has one.
+pub struct Content {
+    pub bytes: Vec<u8>,
+    pub password: Option<Password>,
+}
 
 /// The document of one tab, held in memory, so no file handle keeps the file from being replaced.
 pub struct Pdf {
     // Dropped before `data`, which it reads from.
     doc: PdfDocument,
-    data: Arc<Vec<u8>>,
+    data: Arc<Content>,
     path: String,
     /// What the file held when last read or written, shared by the tabs on it. `data` is ahead of it after a save that
     /// could not replace the file.
-    file: Arc<Vec<u8>>,
+    file: Arc<Content>,
+    /// The password the next save gives the file.
+    protection: Option<Password>,
     /// Width and height of every page, in points.
     pub pages: Vec<[f32; 2]>,
     pub dirty: bool,
@@ -74,6 +97,8 @@ pub struct Incoming {
     /// What the tab started from was only appended to, so every object kept its number.
     #[serde(rename = "sameObjects")]
     pub same_objects: bool,
+    /// The number of its password.
+    pub password: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -130,10 +155,30 @@ fn bounds(quads: &[[f32; 6]]) -> [f32; 4] {
     })
 }
 
-fn load(bytes: &[u8]) -> Result<PdfDocument, mupdf::Error> {
+/// Opens a document with the first of these passwords that fits, and returns that one if it needs any.
+fn load(bytes: &[u8], passwords: &[&str]) -> Result<(PdfDocument, Option<String>), String> {
     // SAFETY: `Pdf` keeps the bytes, unchanged, for as long as the document.
-    let doc = unsafe { Document::from_shared_bytes(bytes, "pdf") }?;
-    PdfDocument::try_from(doc)
+    let doc = unsafe { Document::from_shared_bytes(bytes, "pdf") }.map_err(|e| e.to_string())?;
+    let mut doc = PdfDocument::try_from(doc).map_err(|e| e.to_string())?;
+    // Never asked again once the document is open: it tries an empty password, which locks it.
+    if !doc.needs_password().map_err(|e| e.to_string())? {
+        return Ok((doc, None));
+    }
+    for password in passwords {
+        // Apps differ in whether they normalize what is typed.
+        for text in [password.to_string(), password.nfkc().collect()] {
+            if doc.authenticate(&text).unwrap_or(false) {
+                return Ok((doc, Some(text)));
+            }
+        }
+    }
+    Err(LOCKED.into())
+}
+
+/// Opens a document that must have exactly this password, or none.
+fn load_with(bytes: &[u8], password: Option<&Password>) -> Result<PdfDocument, String> {
+    let (doc, needed) = load(bytes, password.map(|p| p.text.as_str()).as_slice())?;
+    if needed.is_some() == password.is_some() { Ok(doc) } else { Err(LOCKED.into()) }
 }
 
 fn page_sizes(doc: &PdfDocument) -> Result<Vec<[f32; 2]>, mupdf::Error> {
@@ -179,43 +224,63 @@ pub fn openable(url: &str) -> bool {
 
 impl Pdf {
     pub fn open(path: &str) -> Result<Pdf, String> {
-        Pdf::load(path, Arc::new(fs::read(path).map_err(|e| e.to_string())?))
+        Pdf::open_beside(path, &mut Docs::default(), None)
     }
 
-    /// Opens a file for one more tab, sharing its bytes with those on it.
-    pub fn open_beside(path: &str, docs: &Docs) -> Result<Pdf, String> {
+    /// Opens a file for a tab, sharing its bytes with the tabs on it. A password it needs is the one `typed` or one that
+    /// it had before; when neither fits this fails with `LOCKED`.
+    pub fn open_beside(path: &str, docs: &mut Docs, typed: Option<&str>) -> Result<Pdf, String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        let twin = docs.values().find(|pdf| pdf.is_at(path) && *pdf.file == bytes);
-        Pdf::load(path, twin.map_or_else(|| Arc::new(bytes), |pdf| pdf.file.clone()))
-    }
-
-    fn load(path: &str, file: Arc<Vec<u8>>) -> Result<Pdf, String> {
-        let doc = load(&file).map_err(|e| e.to_string())?;
-        if doc.needs_password().map_err(|e| e.to_string())? {
-            return Err("Password-protected PDF: not supported".into());
+        if let Some(twin) = docs.tabs.values().find(|pdf| pdf.is_at(path) && pdf.file.bytes == bytes) {
+            return Pdf::load(path, twin.file.clone());
         }
-        let pages = page_sizes(&doc).map_err(|e| e.to_string())?;
-        Ok(Pdf { doc, data: file.clone(), path: path.into(), file, pages, dirty: false, taken: false, next: None })
+        let known = docs.passwords.iter().rev().filter(|(of, _)| is_same(of, path)).map(|(_, p)| p.text.as_str());
+        let (doc, needed) = load(&bytes, &typed.into_iter().chain(known).collect::<Vec<_>>())?;
+        let password = needed.map(|text| docs.remember(path, text));
+        Pdf::with(doc, path, Arc::new(Content { bytes, password }))
     }
 
-    pub fn file(&self) -> Arc<Vec<u8>> {
+    fn load(path: &str, file: Arc<Content>) -> Result<Pdf, String> {
+        Pdf::with(load_with(&file.bytes, file.password.as_ref())?, path, file)
+    }
+
+    /// The document must have been opened from the bytes of `file`.
+    fn with(doc: PdfDocument, path: &str, file: Arc<Content>) -> Result<Pdf, String> {
+        let pages = page_sizes(&doc).map_err(|e| e.to_string())?;
+        let protection = file.password.clone();
+        let data = file.clone();
+        Ok(Pdf { doc, data, path: path.into(), file, protection, pages, dirty: false, taken: false, next: None })
+    }
+
+    pub fn file(&self) -> Arc<Content> {
         self.file.clone()
     }
 
+    /// The number of the password the file has.
+    pub fn password(&self) -> Option<usize> {
+        self.file.password.as_ref().map(|p| p.number)
+    }
+
+    /// Gives the file this password at the next save, or none.
+    pub fn protect(&mut self, password: Option<Password>) {
+        self.dirty |= password.as_ref().map(|p| p.number) != self.password();
+        self.protection = password;
+    }
+
     /// Loads what the file holds after a save by another tab, for `rebase`. None when this tab has it already.
-    pub fn follow(&mut self, file: Arc<Vec<u8>>, pages: &[i32], outline: bool) -> Result<Option<Incoming>, String> {
-        if Arc::ptr_eq(&self.file, &file) || self.file == file {
+    pub fn follow(&mut self, file: Arc<Content>, pages: &[i32], outline: bool) -> Result<Option<Incoming>, String> {
+        if Arc::ptr_eq(&self.file, &file) || self.file.bytes == file.bytes {
             return Ok(None);
         }
         let next = Pdf::load(&self.path, file)?;
-        let incoming = next.incoming(pages, outline, next.file.starts_with(&self.file))?;
+        let incoming = next.incoming(pages, outline, next.file.bytes.starts_with(&self.file.bytes))?;
         self.next = Some(Box::new(next));
         Ok(Some(incoming))
     }
 
     /// What the file holds, for a tab that wakes up with changes made when it was as `since` says.
     pub fn wake(&self, since: &Stamp, pages: &[i32], outline: bool) -> Result<Incoming, String> {
-        let before = self.file.get(..since.size);
+        let before = self.file.bytes.get(..since.size);
         self.incoming(pages, outline, before.is_some_and(|before| content_hash(before) == since.hash))
     }
 
@@ -226,7 +291,7 @@ impl Pdf {
             marks.extend(found.into_iter().map(|mark| PageMark { page, mark }));
         }
         let outline = if outline { self.outline()? } else { Vec::new() };
-        Ok(Incoming { pages: self.pages.clone(), marks, outline, same_objects })
+        Ok(Incoming { pages: self.pages.clone(), marks, outline, same_objects, password: self.password() })
     }
 
     /// Starts again from what the file holds, after `follow` from what that found, with only these changes on top.
@@ -250,9 +315,9 @@ impl Pdf {
         Ok(objects)
     }
 
-    /// Whether `path` names the same file; Windows file names ignore case.
+    /// Whether it is the document of this file.
     pub fn is_at(&self, path: &str) -> bool {
-        self.path.to_lowercase() == path.to_lowercase()
+        is_same(&self.path, path)
     }
 
     pub fn marks(&self, page: i32) -> Result<Vec<Mark>, mupdf::Error> {
@@ -342,26 +407,49 @@ impl Pdf {
         if !self.dirty {
             return Ok(());
         }
-        let checked = files::check_writable(&self.path, force, |current| *current == **self.file)?;
+        let checked = files::check_writable(&self.path, force, |current| *current == *self.file.bytes)?;
+        let number = |password: &Option<Password>| password.as_ref().map(|p| p.number);
+        let keep = number(&self.protection) == number(&self.data.password);
+        let mut options = PdfWriteOptions::default();
+        match &self.protection {
+            _ if keep => options.set_encryption(Encryption::Keep),
+            Some(Password { text, .. }) => {
+                options.set_encryption(Encryption::Aes256).set_user_password(text).set_owner_password(text)
+            }
+            None => options.set_encryption(Encryption::None),
+        };
+        if !keep {
+            self.drop_protection().map_err(|e| e.to_string())?;
+        }
         let (tmp, bytes) = files::write_beside(&self.path, |tmp| {
-            let mut options = PdfWriteOptions::default();
-            if self.doc.can_be_saved_incrementally() {
+            if keep && self.doc.can_be_saved_incrementally() {
                 // An incremental save appends to what is already there.
-                fs::File::create(tmp).and_then(|mut f| f.write_all(&self.data)).map_err(|e| e.to_string())?;
+                fs::File::create(tmp).and_then(|mut f| f.write_all(&self.data.bytes)).map_err(|e| e.to_string())?;
                 options.set_incremental(true);
             }
             self.doc.save_with_options(tmp, options).map_err(|e| e.to_string())
         })?;
-        // Saving changes the document's internal state, so continue from what was written.
-        self.doc = load(&bytes).map_err(|e| {
+        // Saving changes the document's internal state, so continue from what was written. This also proves, before the
+        // file is replaced, that it opens with the password it should have.
+        let written = load_with(&bytes, self.protection.as_ref()).ok();
+        let whole = |doc: &PdfDocument| doc.page_count().is_ok_and(|count| count as usize == self.pages.len());
+        self.doc = written.filter(whole).ok_or_else(|| {
             let _ = fs::remove_file(&tmp);
-            e.to_string()
+            "Cannot save: what was written does not open again"
         })?;
-        self.data = Arc::new(bytes);
+        self.data = Arc::new(Content { bytes, password: self.protection.clone() });
         files::replace(&tmp, &self.path, checked)?;
         self.file = self.data.clone();
         self.dirty = false;
         Ok(())
+    }
+
+    /// Takes out what the file says of the password it had, when that is an object: a full save would write it too.
+    fn drop_protection(&mut self) -> Result<(), mupdf::Error> {
+        match self.doc.trailer()?.get_dict("Encrypt")?.map(|encrypt| encrypt.as_indirect()).transpose()? {
+            Some(object) if object != 0 => self.doc.delete_object(object),
+            _ => Ok(()),
+        }
     }
 
     /// Renders a page to `[width: u32 LE][height: u32 LE][RGBA pixels]`.
@@ -445,7 +533,61 @@ impl Pdf {
     }
 }
 
-pub type Docs = HashMap<u32, Pdf>;
+/// Whether both paths name the same file; Windows file names ignore case.
+fn is_same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The open documents, and until the app quits the passwords of each file.
+#[derive(Default)]
+pub struct Docs {
+    tabs: HashMap<u32, Pdf>,
+    /// By path, the last one of a file being its newest. The same password always has the same number.
+    passwords: Vec<(String, Password)>,
+}
+
+impl Deref for Docs {
+    type Target = HashMap<u32, Pdf>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.tabs
+    }
+}
+
+impl DerefMut for Docs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.tabs
+    }
+}
+
+impl Docs {
+    fn remember(&mut self, path: &str, text: String) -> Password {
+        let known = self.passwords.iter().find(|(_, p)| p.text == text).map(|(_, p)| p.number);
+        let password = Password { number: known.unwrap_or(self.passwords.len()), text };
+        self.passwords.retain(|(of, p)| !(is_same(of, path) && p.number == password.number));
+        self.passwords.push((path.into(), password.clone()));
+        password
+    }
+
+    /// Takes a new password for the file of a tab, which gets it when the tab saves. Returns its number.
+    pub fn new_password(&mut self, id: u32, typed: &str) -> Result<usize, String> {
+        // As the PDF standard wants it, so that it is the same however its accents were typed.
+        let text: String = typed.nfkc().collect();
+        if text.len() > MAX_PASSWORD {
+            return Err(format!("Too long: at most {MAX_PASSWORD} characters, fewer with accents"));
+        }
+        if text.contains(char::is_control) {
+            return Err("Not possible: it has a character that cannot be typed".into());
+        }
+        let path = self.get(&id).ok_or("closed")?.path.clone();
+        Ok(self.remember(&path, text).number)
+    }
+
+    pub fn password(&self, number: usize) -> Result<&Password, String> {
+        self.passwords.iter().find(|(_, p)| p.number == number).map(|(_, p)| p).ok_or("Password not known".into())
+    }
+}
+
 type Job = Box<dyn FnOnce(&mut Docs) + Send>;
 
 /// MuPDF objects stay on one thread; everything else sends it jobs.
@@ -456,7 +598,7 @@ impl PdfThread {
     pub fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         thread::spawn(move || {
-            let mut docs = Docs::new();
+            let mut docs = Docs::default();
             for job in rx {
                 job(&mut docs);
             }
@@ -650,10 +792,10 @@ mod tests {
     #[test]
     fn a_tab_goes_on_from_what_another_one_saved() {
         let path = copy("two-tabs");
-        let mut docs = Docs::new();
+        let mut docs = Docs::default();
         let word = |pdf: &Pdf, i: usize| pdf.text(0).unwrap()[0].quads[i];
         for id in 0..2 {
-            let pdf = Pdf::open_beside(&path, &docs).unwrap();
+            let pdf = Pdf::open_beside(&path, &mut docs, None).unwrap();
             docs.insert(id, pdf);
         }
         let (mut one, mut two) = (docs.remove(&0).unwrap(), docs.remove(&1).unwrap());
@@ -718,7 +860,7 @@ mod tests {
     fn a_waking_tab_knows_whether_the_file_was_only_appended_to() {
         let path = copy("stamp");
         let mut pdf = Pdf::open(&path).unwrap();
-        let stamp = Stamp::of(&pdf.file());
+        let stamp = Stamp::of(&pdf.file().bytes);
         assert!(pdf.wake(&stamp, &[0], true).unwrap().same_objects);
         pdf.highlight(0, &[first_word(&pdf)], "new").unwrap();
         pdf.save(false).unwrap();
@@ -776,16 +918,234 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
 
+    /// A copy of a fixture that this password protects.
+    fn protected(name: &str, password: &str) -> String {
+        let path = copy(name);
+        let (mut docs, id) = opened(&path, None);
+        protect(&mut docs, id, Some(password));
+        path
+    }
+
+    fn opened(path: &str, password: Option<&str>) -> (Docs, u32) {
+        let mut docs = Docs::default();
+        let pdf = Pdf::open_beside(path, &mut docs, password).unwrap();
+        docs.insert(1, pdf);
+        (docs, 1)
+    }
+
+    /// Sets or removes the password of a document and saves it.
+    fn protect(docs: &mut Docs, id: u32, password: Option<&str>) {
+        let password = password.map(|text| {
+            let number = docs.new_password(id, text).unwrap();
+            docs.password(number).unwrap().clone()
+        });
+        let pdf = docs.get_mut(&id).unwrap();
+        pdf.protect(password);
+        assert!(pdf.dirty);
+        pdf.save(false).unwrap();
+        assert!(!pdf.dirty);
+    }
+
+    fn text_of(pdf: &Pdf) -> String {
+        pdf.text(0).unwrap().iter().map(|line| line.text.as_str()).collect()
+    }
+
+    fn refusal(path: &str, password: Option<&str>) -> String {
+        Pdf::open_beside(path, &mut Docs::default(), password).err().unwrap()
+    }
+
+    fn contains(bytes: &[u8], part: &str) -> bool {
+        bytes.windows(part.len()).any(|w| w == part.as_bytes())
+    }
+
     #[test]
-    fn rejects_password_pdf() {
-        use mupdf::pdf::Encryption;
-        let path = std::env::temp_dir().join("folium-password-test.pdf");
-        let path = path.to_str().unwrap();
-        let mut options = PdfWriteOptions::default();
-        options.set_encryption(Encryption::Aes256).set_user_password("x").set_owner_password("y");
-        PdfDocument::open(&fixture("sample-one-page.pdf")).unwrap().save_with_options(path, options).unwrap();
-        let err = Pdf::open(path).err().unwrap();
-        std::fs::remove_file(path).unwrap();
-        assert!(err.contains("not supported"));
+    fn a_protected_file_opens_only_with_its_password() {
+        let path = protected("lock-open", "x1");
+        assert_eq!(refusal(&path, None), LOCKED);
+        for wrong in ["", "X1", "x1 ", "nul\0"] {
+            assert_eq!(refusal(&path, Some(wrong)), LOCKED);
+        }
+        let (mut docs, id) = opened(&path, Some("x1"));
+        assert_eq!(text_of(&docs[&id]), text_of(&Pdf::open(&fixture("sample-vietnamese.pdf")).unwrap()));
+        assert_eq!(docs[&id].password(), Some(0));
+
+        // Until the app quits it is not asked for again, for this file only.
+        docs.remove(&id);
+        assert_eq!(Pdf::open_beside(&path.to_uppercase(), &mut docs, None).unwrap().password(), Some(0));
+        let other = protected("lock-open-other", "x1");
+        assert_eq!(Pdf::open_beside(&other, &mut docs, None).err().unwrap(), LOCKED);
+        assert_eq!(Pdf::open_beside(&other, &mut docs, Some("x1")).unwrap().password(), Some(0), "the same one");
+        for path in [path, other] {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn saving_keeps_the_password() {
+        for full in [false, true] {
+            let path = protected(if full { "lock-keep-full" } else { "lock-keep" }, "mật khẩu");
+            if full {
+                let bytes = fs::read(&path).unwrap();
+                // A wrong place for the cross-reference table: the file is repaired and cannot be appended to.
+                let at = bytes.windows(9).rposition(|w| w == b"startxref").unwrap();
+                fs::write(&path, [&bytes[..at], b"startxref\n1\n%%EOF\n"].concat()).unwrap();
+            }
+            for round in 1..=3 {
+                let before = fs::read(&path).unwrap();
+                let (mut docs, id) = opened(&path, Some("mật khẩu"));
+                let pdf = docs.get_mut(&id).unwrap();
+                assert_eq!(pdf.doc.can_be_saved_incrementally(), !full || round > 1);
+                pdf.highlight(0, &[first_word(pdf)], "a secret note").unwrap();
+                pdf.set_outline(&[Item { title: "a secret title".into(), page: Some(0), ..Item::default() }]).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), before, "nothing is written before a save");
+                pdf.save(false).unwrap();
+                pdf.set_note(0, pdf.marks(0).unwrap()[0].id, "a secret note again").unwrap();
+                pdf.save(false).unwrap();
+
+                assert_eq!(refusal(&path, None), LOCKED);
+                assert_eq!(refusal(&path, Some("mat khau")), LOCKED);
+                let bytes = fs::read(&path).unwrap();
+                assert!(!contains(&bytes, "a secret"));
+                let (docs, id) = opened(&path, Some("mật khẩu"));
+                assert_eq!(docs[&id].marks(0).unwrap().len(), round);
+                assert_eq!(docs[&id].marks(0).unwrap()[0].note, "a secret note again");
+                assert_eq!(docs[&id].outline().unwrap()[0].title, "a secret title");
+                assert!(text_of(&docs[&id]).contains("Tiếng Việt có dấu"));
+            }
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_password_is_set_changed_and_removed_on_save() {
+        let path = copy("lock-set");
+        let original = fs::read(&path).unwrap();
+        let (mut docs, id) = opened(&path, None);
+        let number = docs.new_password(id, "Đường ướt").unwrap();
+        let password = docs.password(number).unwrap().clone();
+        let pdf = docs.get_mut(&id).unwrap();
+        let mark = pdf.highlight(0, &[first_word(pdf)], "kept").unwrap();
+        pdf.protect(Some(password));
+        assert_eq!(fs::read(&path).unwrap(), original, "nothing is written before a save");
+        pdf.save(false).unwrap();
+        assert_eq!(pdf.password(), Some(number));
+        assert_eq!(refusal(&path, None), LOCKED);
+        let bytes = fs::read(&path).unwrap();
+        assert!(!bytes.starts_with(&original) && !contains(&bytes, "kept") && !contains(&bytes, "Đường ướt"));
+
+        // However the accents are typed.
+        let apart: String = "Đường ướt".nfd().collect();
+        for typed in ["Đường ướt", &apart] {
+            let (docs, id) = opened(&path, Some(typed));
+            assert_eq!(notes(&docs[&id]), [format!("{mark}:kept")]);
+        }
+        protect(&mut docs, id, Some("other"));
+        assert_eq!(refusal(&path, Some("Đường ướt")), LOCKED);
+        assert_eq!(notes(&opened(&path, Some("other")).0[&id]), [format!("{mark}:kept")]);
+
+        docs.get_mut(&id).unwrap().set_note(0, mark, "changed too").unwrap();
+        protect(&mut docs, id, None);
+        assert_eq!(docs[&id].password(), None);
+        assert_eq!(notes(&Pdf::open(&path).unwrap()), [format!("{mark}:changed too")]);
+        assert!(!contains(&fs::read(&path).unwrap(), "/Encrypt"));
+        docs.get_mut(&id).unwrap().set_note(0, mark, "last").unwrap();
+        docs.get_mut(&id).unwrap().save(false).unwrap();
+        assert_eq!(notes(&Pdf::open(&path).unwrap()), [format!("{mark}:last")]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_new_password_is_never_cut() {
+        let path = copy("lock-long");
+        let (mut docs, id) = opened(&path, None);
+        for refused in ["a".repeat(128), "ề".repeat(43), "a\0b".into()] {
+            let error = docs.new_password(id, &refused).unwrap_err();
+            assert!(!error.contains(&refused));
+        }
+        let longest = "ề".repeat(42) + "a"; // 127 bytes
+        protect(&mut docs, id, Some(&longest));
+        assert_eq!(refusal(&path, Some(&longest[..126])), LOCKED);
+        opened(&path, Some(&longest));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_refused_save_leaves_file_and_password_as_they_were() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Read by another app: the new file is written, but cannot take the place of this one.
+        let hold = |path: &str| fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap();
+        let path = protected("lock-refused", "old");
+        let original = fs::read(&path).unwrap();
+        let (mut docs, id) = opened(&path, Some("old"));
+        let new = docs.new_password(id, "new").unwrap();
+        for wanted in [Some(docs.password(new).unwrap().clone()), None] {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            fs::write(&path, [&original[..], b"\n% changed elsewhere\n"].concat()).unwrap();
+            let pdf = docs.get_mut(&id).unwrap();
+            pdf.protect(wanted.clone());
+            assert_eq!(pdf.save(false).unwrap_err(), CHANGED);
+            fs::write(&path, &original).unwrap();
+            permissions.set_readonly(true);
+            fs::set_permissions(&path, permissions.clone()).unwrap();
+            assert!(pdf.save(false).unwrap_err().contains("read-only"));
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).unwrap();
+            let held = hold(&path);
+            assert!(pdf.save(false).unwrap_err().contains("locked"));
+            drop(held);
+            assert_eq!(fs::read(&path).unwrap(), original);
+            assert!(!Path::new(&format!("{path}.folium-tmp")).exists());
+            assert_eq!(pdf.password(), Some(0));
+
+            // Started again from the file, as the app does, or saved again as it is.
+            pdf.rebase(&[]).unwrap();
+            assert!(!pdf.dirty);
+            pdf.protect(wanted.clone());
+            let held = hold(&path);
+            assert!(pdf.save(false).unwrap_err().contains("locked"));
+            drop(held);
+            pdf.save(false).unwrap();
+            let password = wanted.as_ref().map(|p| p.text.as_str());
+            assert_eq!(pdf.password(), wanted.as_ref().map(|p| p.number));
+            assert!(text_of(&opened(&path, password).0[&id]).contains("Tiếng Việt"));
+            assert_eq!(Pdf::open(&path).err(), password.map(|_| LOCKED.to_string()));
+
+            fs::write(&path, &original).unwrap();
+            docs = opened(&path, Some("old")).0;
+            docs.new_password(id, "new").unwrap();
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_tab_follows_the_password_another_one_saved() {
+        let path = copy("lock-tabs");
+        let (mut docs, id) = opened(&path, None);
+        let two = Pdf::open_beside(&path, &mut docs, None).unwrap();
+        docs.insert(2, two);
+        let quad = first_word(&docs[&2]);
+        docs.get_mut(&2).unwrap().highlight(0, &[quad], "two").unwrap();
+        for password in [Some("first"), Some("second"), None] {
+            protect(&mut docs, id, password);
+            let file = docs[&id].file();
+            let two = docs.get_mut(&2).unwrap();
+            let before = two.password();
+            two.rebase(&[edit(None, &[quad], Some("two"))]).unwrap();
+            assert_eq!(two.password(), before, "until it follows, it goes on from the file it knows");
+            let incoming = two.follow(file, &[0], false).unwrap().unwrap();
+            assert_eq!(incoming.password, docs[&id].password());
+            docs.get_mut(&2).unwrap().rebase(&[edit(None, &[quad], Some("two"))]).unwrap();
+            assert_eq!(docs[&2].password(), docs[&id].password());
+            assert_eq!(docs[&2].marks(0).unwrap().len(), 1);
+        }
+        protect(&mut docs, id, Some("third"));
+        let file = docs[&id].file();
+        let two = docs.get_mut(&2).unwrap();
+        two.follow(file, &[], false).unwrap();
+        two.rebase(&[edit(None, &[quad], Some("two"))]).unwrap();
+        two.save(false).unwrap();
+        assert_eq!(refusal(&path, None), LOCKED, "a save of the other tab keeps it");
+        assert_eq!(opened(&path, Some("third")).0[&id].marks(0).unwrap()[0].note, "two");
+        fs::remove_file(path).unwrap();
     }
 }

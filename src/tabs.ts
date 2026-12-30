@@ -25,7 +25,7 @@ export const unused = <T extends Loadable>(tabs: T[], current: T | undefined, be
   tabs.filter((tab) => tab !== current && tab.view !== undefined && tab.left! <= before);
 
 /** Whether a tab has unsaved changes: in its view or, while it has none, in a draft. */
-export const unsaved = ({ view, draft }: { view?: { dirty: boolean }; draft?: number | null }) =>
+export const unsaved = ({ view, draft }: { view?: { dirty: boolean }; draft?: number | string | null }) =>
   view ? view.dirty : draft != null;
 
 /** Open tabs in order, which one is active, how recently each was used and which were closed. */

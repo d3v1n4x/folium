@@ -70,6 +70,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .box li { display: flex; gap: 12px; justify-content: space-between; padding: 5px 12px; white-space: nowrap; cursor: pointer; }
 .box li.selected { background: var(--fg); color: var(--bg); }
 .box li small { overflow: hidden; text-overflow: ellipsis; opacity: 0.6; font: inherit; }
+.box input::-ms-reveal { display: none; }
 .box:focus { outline: none; }
 .box p { margin: 0; padding: 8px 12px; overflow-wrap: anywhere; border-bottom: 1px solid var(--dim); }
 .box pre { margin: 0; padding: 8px 12px; max-height: 60vh; overflow: auto; border-top: 1px solid var(--dim); scrollbar-width: thin; font: inherit; line-height: 1.6; white-space: pre-wrap; }
@@ -123,6 +124,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   position: fixed; bottom: 8px; right: 20px; z-index: 3; padding: 2px 8px; pointer-events: none;
   background: var(--bg); color: var(--fg); border: 1px solid var(--dim); opacity: 0.8;
 }
+.counter svg { display: none; height: 1em; margin-left: 6px; vertical-align: -0.1em; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.counter.locked svg { display: inline; }
 /* Only the current number takes the mouse. */
 .counter input {
   field-sizing: content; min-width: 1ch; padding: 0; border: 0; outline: none; pointer-events: auto;

@@ -13,6 +13,9 @@ export interface Place {
   cfi?: string | null;
 }
 
+/** Why a file did not open: its password was asked for, and Esc was the answer. */
+export const NO_PASSWORD = "its password was not given";
+
 /** What a tab needs from the view of its file, whatever the format. */
 export interface Viewer {
   /** Scrolled or turned, and takes the keyboard. */
@@ -38,6 +41,8 @@ export interface Viewer {
   selectedText(): string | null;
   /** Has changes that are not saved yet. */
   readonly dirty: boolean;
+  /** Those may not be written to the disk, other than by `save`. */
+  readonly secret: boolean;
   /** Writes the unsaved changes; rejects with "changed" when another program wrote the file and `force` is off. */
   save(force: boolean): Promise<void>;
   /** What was changed differently here and in the file; to be settled with `resolve` before a save. */

@@ -31,6 +31,7 @@ export const COMMANDS = [
   { title: "open", key: "Ctrl+KeyO" },
   { title: "save", key: "Ctrl+KeyS", file: true },
   { title: "quit", key: "Ctrl+KeyQ" },
+  { title: "set or remove password", key: "Ctrl+KeyP", file: true, pdf: true },
   { title: "close tab", key: "Ctrl+KeyW", file: true },
   { title: "close all tabs", key: "Ctrl+Shift+KeyW", file: true },
   { title: "reopen closed tab", key: "Ctrl+Shift+KeyT" },

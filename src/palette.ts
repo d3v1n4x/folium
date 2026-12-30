@@ -4,7 +4,7 @@ import { keyId } from "./keymap";
 export interface Item { label: string; hint?: string; run: () => void }
 /** Each kind of popup has a place of its own. */
 export type Kind =
-  | "bookmarks" | "conflicts" | "editor" | "help" | "highlights" | "note" | "question" | "search" | "tabs" | "theme";
+  | "bookmarks" | "conflicts" | "editor" | "help" | "highlights" | "note" | "password" | "question" | "search" | "tabs" | "theme";
 /** The top left corner of a popup, in window pixels. */
 export interface Corner { x: number; y: number }
 type Corners = Partial<Record<Kind, Corner>>;
@@ -293,6 +293,55 @@ export async function ask(question: string, choices: string[], onClose: () => vo
     const items = choices.map((label, i) => ({ label, run: () => (chosen = i) }));
     // The box closes before the chosen item runs.
     openChoice("question", items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), question);
+  });
+}
+
+/**
+ * Asks for a password, after the question on screen if there is one; `hidden` while it is typed. Enter gives it to `take`,
+ * whose answer is what is wrong with it: then it can be typed again. Resolves once taken, or with Esc.
+ */
+export async function askPassword(
+  question: string, hidden: boolean, take: (password: string) => Promise<string | void>, onClose: () => void,
+): Promise<void> {
+  while (modal()) await answered();
+  return new Promise((resolve, reject) => {
+    let failure: { error: unknown } | null = null;
+    // Before what follows takes the focus.
+    const el = frame("password", () => queueMicrotask(() => {
+      onClose();
+      if (failure) reject(failure.error);
+      else resolve();
+    }), true);
+    const title = document.createElement("p");
+    title.textContent = question;
+    const input = document.createElement("input");
+    input.type = hidden ? "password" : "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    el.append(title, input);
+    // A view that gets on screen meanwhile takes the focus.
+    input.addEventListener("focusout", () => queueMicrotask(() => input.isConnected && input.focus()));
+    let busy = false;
+    input.addEventListener("keydown", async (e) => {
+      e.stopPropagation();
+      if (e.code === "Tab" || busy) e.preventDefault();
+      if (e.isComposing || busy) return;
+      if (e.code === "Escape") closeBox();
+      if (e.code !== "Enter" && e.code !== "NumpadEnter") return;
+      busy = true;
+      try {
+        const wrong = await take(input.value);
+        if (wrong === undefined) return closeBox();
+        title.textContent = wrong;
+        if (hidden) input.value = "";
+      } catch (error) {
+        failure = { error };
+        closeBox();
+      } finally {
+        busy = false;
+      }
+    });
+    input.focus();
   });
 }
 

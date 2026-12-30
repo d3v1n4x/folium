@@ -13,11 +13,13 @@ A minimal, keyboard-driven PDF/EPUB reader for Windows. Runs fully locally: no s
   does not touch them; what both changed is settled in a small window when it saves itself: local | result | incoming,
   walked with the arrows, Enter accepts, Ctrl+S saves, Esc cancels (all keys are in Ctrl+/)
 - Tabs not used for 5 minutes release their memory; their unsaved changes are kept in folium's database, also after a
-  crash, and the file is written only on Ctrl+S. Coming back restores the view
+  crash (those of a PDF with a password only in memory), and the file is written only on Ctrl+S. Coming back restores the view
 - Green highlights and notes (standard annotations in PDF, stored locally for EPUB), with a list to jump from or
   delete in
 - Editable table of contents and bookmarks, written into the file
 - Popups can be dragged out of the way and open again where they were left
+- Password-protected PDF: opened with its password, which is never written to disk (nor are the unsaved changes of such a
+  file before Ctrl+S); a lock next to the page number shows it. Ctrl+P sets or removes the password, on Ctrl+S (AES-256)
 - Search, dark/light theme following Windows, Matrix rain when nothing is open
 
 See [SPEC.md](SPEC.md) for the requirements and [PLAN.md](PLAN.md) for progress.

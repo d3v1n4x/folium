@@ -1,9 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Entry } from "../bookmarks";
-import { type Kept, keyed, newKey, noted, pack, type State, unpack } from "../changes";
+import { type Kept, keyed, newKey, noted, pack, type Secret, type State, unpack } from "../changes";
 import { TabDocument, unchanged } from "../document";
-import { edits, type Highlight, type Incoming, inOrder, type Mark, merged, rules } from "./changes";
+import type { Conflict, Result } from "../merge";
+import {
+  edits, type Highlight, type Incoming, inOrder, type Mark, merged, passwordConflict, protect, rules, settled,
+} from "./changes";
 import type { Quad } from "./text";
+
+/** The error of opening a file that needs a password, when none or a wrong one was given. */
+export const LOCKED = "password";
 
 /** A highlight as the view knows it. The number follows it when the document is loaded again. */
 export interface Target { page: number; id: number }
@@ -19,13 +25,55 @@ export class PdfDocument extends TabDocument<Highlight> {
   protected readonly rules = rules;
   protected readonly compare = inOrder;
 
-  constructor(readonly id: number, public pages: [number, number][]) {
+  private constructor(readonly id: number, public pages: [number, number][], password: Secret) {
     super();
+    this.state = { ...unchanged(), password: settled(password) };
   }
 
-  static async open(path: string): Promise<PdfDocument> {
-    const { id, pages } = await invoke<{ id: number; pages: [number, number][] }>("open_pdf", { path });
-    return new PdfDocument(id, pages);
+  /** Without a `password` those the file had since the app started are tried; rejects with `LOCKED` when none fits. */
+  static async open(path: string, password: string | null = null): Promise<PdfDocument> {
+    const opened = await invoke<{ id: number; pages: [number, number][]; password: Secret }>("open_pdf", { path, password });
+    return new PdfDocument(opened.id, opened.pages, opened.password);
+  }
+
+  private get password() {
+    return this.state.password!;
+  }
+
+  /** Has a password, once the unsaved changes are written. */
+  get locked() {
+    return this.password.mine !== null;
+  }
+
+  /** The file has a password or is about to get one, so the unsaved changes must not reach the disk. */
+  get secret() {
+    return this.locked || this.password.saved !== null;
+  }
+
+  /** Sets a password, or removes it with null; rejects with a reason when it cannot be one. */
+  async protect(password: string | null) {
+    const number = password === null ? null : await invoke<number>("new_password", { id: this.id, password });
+    await this.edit(async () => {
+      this.state = { ...this.state, password: protect(this.password, number) };
+    });
+  }
+
+  /** The one about the password comes last. */
+  async conflicts() {
+    const conflicts = await super.conflicts();
+    if (!passwordConflict(this.password)) return conflicts;
+    const text = (number: Secret) => (number === null ? null : invoke<string>("password_text", { number }));
+    const [local, incoming] = await Promise.all([text(this.password.mine), text(this.password.saved)]);
+    return [...conflicts, { local, incoming, caption: "password", typed: false } satisfies Conflict];
+  }
+
+  async resolve(results: Result[]) {
+    const { password } = this;
+    if (passwordConflict(password)) {
+      const { saved, mine } = password;
+      this.state = { ...this.state, password: results[results.length - 1] === "local" ? { saved, base: saved, mine } : settled(saved) };
+    }
+    await super.resolve(results);
   }
 
   close() {
@@ -120,16 +168,17 @@ export class PdfDocument extends TabDocument<Highlight> {
   /** Writes the changes; rejects with "changed" when another program wrote the file and `force` is off. */
   save(force: boolean) {
     return this.run(async () => {
-      const { marks, outline } = this.state;
-      if (!marks.size && !outline) return;
+      if (!this.changed) return;
+      const { outline } = this.state;
+      const password = this.password.mine;
       try {
-        await invoke("save_pdf", { id: this.id, force, outline: outline?.mine });
+        await invoke("save_pdf", { id: this.id, force, outline: outline?.mine, password });
       } catch (error) {
         // Saving may have changed the document, though not the file.
         await this.rebase(this.state, new Map()).then(() => this.onReload(false), () => {});
         throw error;
       }
-      this.state = unchanged();
+      this.state = { ...unchanged(), password: settled(password) };
       this.touched.clear();
       this.objects.clear();
       this.onDirty();

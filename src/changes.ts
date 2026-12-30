@@ -13,12 +13,19 @@ export interface Kept extends Entry, Bookmark<Kept> { key: string; children: Kep
 /** The table of contents, once changed; `base` and `moves` as in `mergeTree`. */
 export interface Outline { saved: Kept[]; base: Kept[]; mine: Kept[]; moves: string[] }
 
+/** The password of a PDF: what the file has, what it had when the tab changed it, and what the tab makes it. */
+export interface Password { saved: Secret; base: Secret; mine: Secret }
+/** The number that the Rust side gave a password, which itself stays there; null for none. */
+export type Secret = number | null;
+
 export interface State<T> {
   /** The highlights that are saved, at least those next to changed ones. */
   saved: Items<T>;
   marks: Changes<T>;
   /** None while it is what the file holds. */
   outline?: Outline;
+  /** Only a PDF has one. */
+  password?: Password;
 }
 
 export const newKey = () => `new-${crypto.randomUUID()}`;
@@ -156,12 +163,13 @@ export function markConflicts<T>({ saved, marks }: State<T>, rules: Rules<T>, co
 }
 
 /** A draft: the state as text, with what tells later whether the keys still mean the same. */
-export function pack<T>(stamp: unknown, { saved, marks, outline }: State<T>): string {
+export function pack<T>(stamp: unknown, { saved, marks, outline, password }: State<T>): string {
   const tree = outline && { base: outline.base, mine: outline.mine, moves: outline.moves };
-  return JSON.stringify({ stamp, saved: [...saved], marks: [...marks], outline: tree });
+  return JSON.stringify({ stamp, saved: [...saved], marks: [...marks], outline: tree, password });
 }
 
 export function unpack<S, T>(draft: string): { stamp: S; state: State<T> } {
-  const { stamp, saved, marks, outline } = JSON.parse(draft);
-  return { stamp, state: { saved: new Map(saved), marks: new Map(marks), outline: outline && { saved: [], ...outline } } };
+  const { stamp, saved, marks, outline, password } = JSON.parse(draft);
+  const state = { saved: new Map(saved), marks: new Map(marks), outline: outline && { saved: [], ...outline }, password };
+  return { stamp, state: state as State<T> };
 }

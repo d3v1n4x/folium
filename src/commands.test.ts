@@ -29,6 +29,7 @@ it("lists every command in the help, then the mouse actions and the conflict win
 it("finds a command by its exact keys", () => {
   expect(press("KeyB")).toBe("add bookmark");
   expect(press("KeyB", { ctrlKey: true })).toBe("bookmarks");
+  expect(press("KeyP", { ctrlKey: true })).toBe("set or remove password");
   expect(press("KeyW", { ctrlKey: true, shiftKey: true })).toBe("close all tabs");
   for (const old of ["F2", "Delete", "KeyU"]) expect(press(old)).toBeUndefined();
   for (const old of ["KeyD", "KeyG"]) expect(press(old, { ctrlKey: true })).toBeUndefined();

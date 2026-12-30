@@ -2,14 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type Entry, flatten, insertAfter, move, remove } from "../bookmarks";
 import type { Result } from "../merge";
 import type { Edit, Mark } from "./changes";
-import { PdfDocument } from "./document";
+import { LOCKED, PdfDocument } from "./document";
 import type { Quad } from "./text";
 
 /** A stand-in for the Rust side: files of numbered objects, and a document for each tab. */
 interface Item { id?: number | null; title: string; page?: number | null; top?: number; children: Item[] }
-interface File { next: number; pages: number; marks: Map<number, { page: number; quads: Quad[]; note: string }>; outline: Item[] }
+interface File { next: number; pages: number; marks: Map<number, { page: number; quads: Quad[]; note: string }>; outline: Item[]; password: number | null }
 let disk: File;
 let docs: Map<number, { live: File; file: File; next?: File }>;
+/** The passwords given since the app started; a file and a document have their place here. */
+let passwords: string[];
 /** What the next save does instead of writing. */
 let refusal: string | null;
 /** Holds a save back until it is called. */
@@ -30,15 +32,22 @@ const incoming = (file: File, pages: number[], sameObjects: boolean) => ({
   marks: [...file.marks].filter(([, mark]) => pages.includes(mark.page)).map(([id, mark]) => ({ id, ...mark })),
   outline: file.outline,
   sameObjects,
+  password: file.password,
 });
 const stampOf = (file: File) => file.next;
 
 const backend: Record<string, (args: any) => unknown> = {
-  open_pdf: () => {
+  open_pdf: ({ password }) => {
+    if (disk.password !== null && password !== passwords[disk.password]) throw LOCKED;
     const id = docs.size + 1;
     docs.set(id, { live: copy(disk), file: copy(disk) });
-    return { id, pages: Array.from({ length: disk.pages }, () => [100, 100]) };
+    return { id, pages: Array.from({ length: disk.pages }, () => [100, 100]), password: disk.password };
   },
+  new_password: ({ password }) => {
+    if (password.length > 5) throw "Too long";
+    return passwords.includes(password) ? passwords.indexOf(password) : passwords.push(password) - 1;
+  },
+  password_text: ({ number }) => passwords[number],
   page_marks: ({ id, page }) =>
     [...docs.get(id)!.live.marks].filter(([, mark]) => mark.page === page).map(([id, { quads, note }]) => ({ id, quads, note })),
   add_highlight: ({ id, page, quads, note }) => add(docs.get(id)!.live, page, quads, note),
@@ -47,20 +56,21 @@ const backend: Record<string, (args: any) => unknown> = {
   passage_text: ({ page, quads }) => `words ${page}/${quads[0][0]}`,
   pdf_outline: ({ id }) => docs.get(id)!.live.outline,
   pdf_stamp: ({ id }) => stampOf(docs.get(id)!.file),
-  save_pdf: async ({ id, outline }) => {
+  save_pdf: async ({ id, outline, password }) => {
     const doc = docs.get(id)!;
     const number = (items: Item[]): Item[] =>
       items.map(({ id, title, page, top, children }) => ({ id: id ?? doc.live.next++, title, page, top, children: number(children) }));
     if (outline) doc.live.outline = number(outline);
     if (hold) await hold;
     if (refusal) throw refusal;
-    disk = copy(doc.live);
+    disk = { ...copy(doc.live), password };
     doc.file = copy(disk);
   },
   follow_pdf: ({ id, from, pages }) => {
     const doc = docs.get(id)!;
     const { file } = docs.get(from)!;
-    if (JSON.stringify([...file.marks, file.outline]) === JSON.stringify([...doc.file.marks, doc.file.outline])) return null;
+    const held = ({ marks, outline, password }: File) => JSON.stringify([...marks, outline, password]);
+    if (held(file) === held(doc.file)) return null;
     doc.next = copy(file);
     return incoming(file, pages, true);
   },
@@ -94,7 +104,9 @@ const at = (x: number): Quad[] => [[x, 0, x + 10, 0, x, 10]];
 beforeEach(() => {
   docs = new Map();
   refusal = hold = null;
+  passwords = [];
   disk = {
+    password: null,
     next: 20,
     pages: 3,
     marks: new Map([[1, { page: 0, quads: at(0), note: "a" }], [2, { page: 0, quads: at(20), note: "b" }], [3, { page: 1, quads: at(0), note: "c" }]]),
@@ -426,5 +438,131 @@ describe("asleep", () => {
     const draft = await sleep();
     disk.pages = 2;
     await expect(open(draft)).rejects.toThrow("no page");
+  });
+});
+
+describe("a password", () => {
+  const opened = (password: string) => PdfDocument.open("a.pdf", password);
+  /** The file as another program or an earlier run left it. */
+  const locked = (password: string) => (disk.password = passwords.push(password) - 1);
+
+  it("is needed to open the file", async () => {
+    locked("one");
+    await expect(open()).rejects.toBe(LOCKED);
+    await expect(opened("two")).rejects.toBe(LOCKED);
+    const doc = await opened("one");
+    expect([doc.locked, doc.secret, doc.dirty]).toEqual([true, true, false]);
+    await note(doc, 0, "x");
+    await save(doc);
+    expect([disk.password, saved()]).toEqual([0, ["0:x", "20:b"]]);
+  });
+
+  it("is set and removed like any change", async () => {
+    const doc = await open();
+    expect([doc.locked, doc.secret]).toEqual([false, false]);
+    await expect(doc.protect("too long")).rejects.toBe("Too long");
+    expect(doc.dirty).toBe(false);
+    const setting = doc.protect("one");
+    await setting;
+    expect([doc.locked, doc.secret, doc.dirty, disk.password]).toEqual([true, true, true, null]);
+    await doc.protect(null);
+    expect([doc.locked, doc.secret, doc.dirty]).toEqual([false, false, false]);
+    await doc.protect("one");
+    refusal = "locked";
+    await expect(doc.save(false)).rejects.toBe("locked");
+    expect([doc.locked, doc.dirty, disk.password]).toEqual([true, true, null]);
+    refusal = null;
+    await save(doc);
+    expect([doc.locked, doc.dirty, disk.password]).toEqual([true, false, 0]);
+
+    await doc.protect(null);
+    expect([doc.locked, doc.secret, doc.dirty, disk.password]).toEqual([false, true, true, 0]);
+    await doc.protect("one");
+    expect(doc.dirty).toBe(false);
+    await doc.protect(null);
+    await save(doc);
+    expect([doc.secret, doc.dirty, disk.password]).toEqual([false, false, null]);
+  });
+
+  it("goes to the other tabs, and stays when they save", async () => {
+    const [a, b] = [await open(), await open()];
+    await note(b, 0, "b");
+    await a.protect("one");
+    await save(a, [b]);
+    expect([b.locked, b.dirty]).toEqual([true, true]);
+    await save(b, [a]);
+    expect([disk.password, saved()]).toEqual([0, ["0:b", "20:b"]]);
+    await b.protect(null);
+    await save(b, [a]);
+    expect([a.locked, a.dirty, disk.password]).toEqual([false, false, null]);
+  });
+
+  it("does not conflict when both tabs set or remove the same", async () => {
+    for (const password of ["one", null]) {
+      const [a, b] = password ? [await open(), await open()] : [await opened("one"), await opened("one")];
+      for (const doc of [a, b]) await doc.protect(password);
+      await save(a, [b]);
+      expect([b.locked, b.dirty]).toEqual([password !== null, false]);
+    }
+  });
+
+  it("conflicts when it was set or removed differently, along with other conflicts", async () => {
+    const start = async () => {
+      const [a, b] = [await open(), await open()];
+      await note(a, 0, "A");
+      await a.protect("one");
+      await note(b, 0, "B");
+      await b.protect("two");
+      await save(a, [b]);
+      return [a, b];
+    };
+    const original = copy(disk);
+    let [a, b] = await start();
+    const shown = [["B", "A"], ["two", "one", "password"]];
+    expect((await b.conflicts())[1].typed).toBe(false);
+    expect(await save(b, [a], "incoming", "local")).toEqual(shown);
+    expect([passwords[disk.password!], a.locked, a.dirty, saved()[0]]).toEqual(["two", true, false, "0:A"]);
+
+    disk = copy(original);
+    [a, b] = await start();
+    expect(await save(b, [a], "local", "incoming")).toEqual(shown);
+    expect([passwords[disk.password!], saved()[0]]).toEqual(["one", "0:B"]);
+
+    // One removes it, while the other removes it and sets another.
+    [a, b] = [await opened("one"), await opened("one")];
+    await a.protect(null);
+    await b.protect(null);
+    await b.protect("two");
+    await save(a, [b]);
+    expect(await save(b, [a], "incoming")).toEqual([["two", null, "password"]]);
+    expect([disk.password, b.locked, b.dirty]).toEqual([null, false, false]);
+  });
+
+  it("comes back with a draft, which has only its number", async () => {
+    let doc = await open();
+    await doc.protect("one");
+    const draft = await doc.draft();
+    expect(draft).not.toContain("one");
+    doc = await open(draft);
+    expect([doc.locked, doc.dirty]).toEqual([true, true]);
+    await save(doc);
+    expect(disk.password).toBe(0);
+
+    await doc.protect(null);
+    const removed = await doc.draft();
+    disk.password = passwords.push("other") - 1; // set by another program
+    doc = await opened("other");
+    await doc.wake(removed);
+    expect(await save(doc, [], "local")).toEqual([[null, "other", "password"]]);
+    expect(disk.password).toBeNull();
+  });
+
+  it("is not in a draft from before it was known", async () => {
+    let doc = await open();
+    await note(doc, 0, "x");
+    const { password: _, ...old } = JSON.parse(await doc.draft());
+    doc = await open(JSON.stringify(old));
+    await save(doc);
+    expect([saved()[0], disk.password]).toEqual(["0:x", null]);
   });
 });

@@ -785,7 +785,7 @@ Depends on: 26. Files: `src/epub/view.ts`, `src/epub/marks.ts`, `src/epub/toc.ts
 **Done:** tests as in slice 26; all tests and the build pass; seen in the real app with an EPUB in two tabs, asleep and awake.
 **User test:** as slice 26, with an EPUB; leave a tab with changes for over 5 minutes.
 
-## Slice 28: password-protected PDF. State: todo
+## Slice 28: password-protected PDF. State: verified
 Depends on: 27. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`, `src/pdf/view.ts`, `src/palette.ts`, `src/main.ts`,
 `src/commands.ts`, `src/styles.css`.
 **Build:** SPEC "Password-protected PDF".
@@ -798,6 +798,18 @@ Depends on: 27. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`, `src/pdf/
 - The question waits its turn like the others (`ask`); at startup only the active tab asks. Esc there closes the tab; reopening
   it asks again. `load_ahead` skips such a file.
 - The lock is an SVG inside `.counter`.
+
+**Notes:**
+- Passwords live in Rust (`Docs` in `src-tauri/src/pdf.rs`), by path. The frontend holds a number valid for one run: it must never reach
+  the database. The text comes to the frontend only for the conflict window, which shows it in clear.
+- `save_pdf` takes `password` (number or null) as the state the file should have. A tab that moves to a new path (slice 34) must have its
+  password remembered for it (`Docs::remember`).
+- `Viewer.secret`: when true, unsaved changes must not be written to disk. `src/drafts.ts`: a tab's `draft` is a row number or the
+  changes themselves; go through `writeDraft`, `readDraft`, `rowOf`, `hideDraft`.
+- `NO_PASSWORD` (`src/viewer.ts`) is the error when Esc answered the question: never a toast.
+- Setting or removing a password rewrites the whole file: other tabs find their highlights again by place. Before replacing the file, a
+  save checks that what was written opens with the expected password.
+- New passwords are normalized (NFKC). SQLite runs with `secure_delete` and WebView2 autofill is off, so neither keeps notes or passwords.
 
 **Done:** tests: open, wrong password, highlight then save then reopen still protected, remove, set (also Vietnamese letters, too
 long), nothing written before a save, no password or note in the database; all tests and the build pass; seen in the real app; a

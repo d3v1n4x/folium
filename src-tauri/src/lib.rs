@@ -24,6 +24,8 @@ use tauri::{Emitter, Manager, State, Theme, WebviewWindow, WebviewWindowBuilder,
 struct Opened {
     id: u32,
     pages: Vec<[f32; 2]>,
+    /// The number of the password the file has.
+    password: Option<usize>,
 }
 
 /// Runs `job` on the PDF thread and waits for its result.
@@ -47,12 +49,12 @@ fn next_id() -> u32 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A document of its own for a tab: the one loaded ahead for the file, or a new one.
-fn load_pdf<'a>(docs: &'a mut Docs, path: &str) -> Result<(u32, &'a mut Pdf), String> {
+/// A document of its own for a tab: the one loaded ahead for the file, or a new one. `password` is what was typed.
+fn load_pdf<'a>(docs: &'a mut Docs, path: &str, password: Option<&str>) -> Result<(u32, &'a mut Pdf), String> {
     let id = match docs.iter().find(|(_, pdf)| !pdf.taken && pdf.is_at(path)) {
         Some((&id, _)) => id,
         None => {
-            let pdf = Pdf::open_beside(path, docs)?;
+            let pdf = Pdf::open_beside(path, docs, password)?;
             let id = next_id();
             docs.insert(id, pdf);
             id
@@ -62,21 +64,34 @@ fn load_pdf<'a>(docs: &'a mut Docs, path: &str) -> Result<(u32, &'a mut Pdf), St
 }
 
 #[tauri::command]
-async fn open_pdf(pdfs: State<'_, PdfThread>, path: String) -> Result<Opened, String> {
+async fn open_pdf(pdfs: State<'_, PdfThread>, path: String, password: Option<String>) -> Result<Opened, String> {
     on_pdf_thread(&pdfs, move |docs| {
-        let (id, pdf) = load_pdf(docs, &path)?;
+        let (id, pdf) = load_pdf(docs, &path, password.as_deref())?;
         pdf.taken = true;
-        Ok(Opened { id, pages: pdf.pages.clone() })
+        Ok(Opened { id, pages: pdf.pages.clone(), password: pdf.password() })
     })
     .await
 }
 
-/// Loads the PDF the session comes back with while the window is still being made; `open_pdf` then finds it.
+/// Takes a new password for the file of a tab and returns its number; the file gets it on save.
+#[tauri::command]
+async fn new_password(pdfs: State<'_, PdfThread>, id: u32, password: String) -> Result<usize, String> {
+    on_pdf_thread(&pdfs, move |docs| docs.new_password(id, &password)).await
+}
+
+/// A password itself, to tell apart those that two tabs set.
+#[tauri::command]
+async fn password_text(pdfs: State<'_, PdfThread>, number: usize) -> Result<String, String> {
+    on_pdf_thread(&pdfs, move |docs| docs.password(number).map(|p| p.text.clone())).await
+}
+
+/// Loads the PDF the session comes back with while the window is still being made; `open_pdf` then finds it. Not one
+/// with a password, which has to be asked for.
 fn load_ahead(pdfs: &PdfThread, session: &Session) {
     let Some(tab) = session.tabs.get(session.active).cloned() else { return };
     if tab.path.to_lowercase().ends_with(".pdf") {
         pdfs.run(move |docs| {
-            if let Ok((_, pdf)) = load_pdf(docs, &tab.path) {
+            if let Ok((_, pdf)) = load_pdf(docs, &tab.path, None) {
                 // Finding the first font that is not in the file takes about half a second.
                 let _ = pdf.text(tab.place.page as i32);
             }
@@ -225,14 +240,23 @@ async fn passage_text(pdfs: State<'_, PdfThread>, id: u32, page: i32, quads: Vec
     .await
 }
 
-/// Writes the changes of a tab, with `outline` as the new table of contents.
+/// Writes the changes of a tab, with `outline` as the new table of contents. The file then has the password with this
+/// number, or none.
 #[tauri::command]
-async fn save_pdf(pdfs: State<'_, PdfThread>, id: u32, force: bool, outline: Option<Vec<Item>>) -> Result<(), String> {
+async fn save_pdf(
+    pdfs: State<'_, PdfThread>,
+    id: u32,
+    force: bool,
+    outline: Option<Vec<Item>>,
+    password: Option<usize>,
+) -> Result<(), String> {
     on_pdf_thread(&pdfs, move |docs| {
+        let password = password.map(|number| docs.password(number).cloned()).transpose()?;
         let pdf = docs.get_mut(&id).ok_or("closed")?;
         if let Some(items) = outline {
             pdf.set_outline(&items)?;
         }
+        pdf.protect(password);
         pdf.save(force)
     })
     .await
@@ -274,7 +298,7 @@ async fn rebase_pdf(pdfs: State<'_, PdfThread>, id: u32, edits: Vec<Edit>) -> Re
 #[tauri::command]
 async fn pdf_stamp(pdfs: State<'_, PdfThread>, id: u32) -> Result<Stamp, String> {
     let file = on_pdf_thread(&pdfs, move |docs| Ok(docs.get(&id).ok_or("closed")?.file())).await?;
-    tauri::async_runtime::spawn_blocking(move || Stamp::of(&file)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || Stamp::of(&file.bytes)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -445,6 +469,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_pdf,
+            new_password,
+            password_text,
             launched_files,
             page_text,
             page_links,
@@ -492,6 +518,8 @@ pub fn run() {
             // Hidden until it is where it was closed, so it does not jump there.
             let main = WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .browser_accelerator_keys(false)
+                // Else WebView2 may store what is typed, such as a password.
+                .general_autofill_enabled(false)
                 .visible(false)
                 .theme(match session.theme {
                     1 => Some(Theme::Dark),
@@ -527,12 +555,12 @@ mod tests {
     #[test]
     fn a_document_loaded_ahead_goes_to_the_first_tab_only() {
         let path = format!("{}/../fixtures/sample-one-page.pdf", env!("CARGO_MANIFEST_DIR"));
-        let mut docs = Docs::new();
-        let (ahead, _) = load_pdf(&mut docs, &path).unwrap();
-        let (first, pdf) = load_pdf(&mut docs, &path.to_uppercase()).unwrap();
+        let mut docs = Docs::default();
+        let (ahead, _) = load_pdf(&mut docs, &path, None).unwrap();
+        let (first, pdf) = load_pdf(&mut docs, &path.to_uppercase(), None).unwrap();
         assert_eq!(first, ahead);
         pdf.taken = true;
-        assert_ne!(load_pdf(&mut docs, &path).unwrap().0, first);
+        assert_ne!(load_pdf(&mut docs, &path, None).unwrap().0, first);
         assert_eq!(docs.len(), 2);
     }
 }

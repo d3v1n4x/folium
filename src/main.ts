@@ -7,6 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commandFor, helpLines, type Title } from "./commands";
 import { openConflicts } from "./conflicts";
+import { deleteRow, type Draft, hideDraft, readDraft, rowOf, writeDraft } from "./drafts";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import {
@@ -16,13 +17,15 @@ import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
 import { Tabs, openTab, samePath, tabNames, unsaved, unused } from "./tabs";
 import { toast } from "./toast";
-import type { Place, Viewer } from "./viewer";
+import { NO_PASSWORD, type Place, type Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
 /** The number of the unsaved changes kept in the database while the tab sleeps. */
 interface Stored extends Saved { draft?: number | null }
 /** Without `loading` and `view` the tab is asleep. */
-interface Tab extends Stored {
+interface Tab extends Saved {
+  /** Its unsaved changes, kept while it sleeps. */
+  draft?: Draft | null;
   loading?: Promise<Viewer>;
   view?: Viewer;
   history?: Viewer["history"];
@@ -30,6 +33,8 @@ interface Tab extends Stored {
   left?: number;
   /** Its file could not be loaded; the tab is there for its unsaved changes. */
   failed?: boolean;
+  /** Made for a file that has not been on screen yet: it goes for good when that does not open. */
+  fresh?: boolean;
 }
 interface Session { tabs: Stored[]; active: number; invert: boolean; theme: number }
 interface Restored { session: Session; missing: string[]; kept: string[]; popups: Partial<Record<Kind, Corner>> }
@@ -57,7 +62,7 @@ const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
 const isEpub = (path: string) => /\.epub$/i.test(path);
 async function openView({ path, draft }: Tab): Promise<Viewer> {
-  const changes = draft == null ? undefined : await invoke<string>("load_draft", { id: draft });
+  const changes = draft == null ? undefined : await readDraft(draft);
   return (isEpub(path) ? EpubView : PdfView).open(path, toast, changes);
 }
 /** The view on screen, when it is a PDF. */
@@ -72,16 +77,23 @@ function updateTitle() {
   void getCurrentWindow().setTitle(tab ? names()[tabs.active] + mark(tab) : "folium");
 }
 PdfView.onDirty = EpubView.onDirty = () => {
-  for (const tab of tabs.items) if (tab.view && !tab.view.dirty) dropDraft(tab);
+  tabs.items.forEach(tidyDraft);
   updateTitle();
 };
 
 /** Forgets the changes kept for a tab: they are saved, discarded or taken back. */
 function dropDraft(tab: Tab) {
   if (tab.draft == null) return;
-  void invoke("delete_draft", { id: tab.draft }).catch((error) => toast(String(error)));
+  const row = rowOf(tab.draft);
+  if (row !== null) void deleteRow(row).catch((error) => toast(String(error)));
   tab.draft = undefined;
   saveSoon();
+}
+
+/** Forgets the changes kept for a loaded tab that has none any more, or may not have them in the database. */
+function tidyDraft(tab: Tab) {
+  const { view } = tab;
+  if (view && (!view.dirty || (view.secret && rowOf(tab.draft) !== null))) dropDraft(tab);
 }
 
 /** The last save, over once it settles; never rejects. One at a time, as each may change what the next one meets. */
@@ -90,7 +102,7 @@ let saving: Promise<unknown> = Promise.resolve();
 /** Saves the changes of a tab, waking it first; false when they are still unsaved. */
 function saveTab(tab: Tab): Promise<boolean> {
   const done = saving.then(() => write(tab)).catch((error) => {
-    toast(String(error));
+    if (error !== NO_PASSWORD) toast(String(error));
     return false;
   });
   saving = done;
@@ -128,10 +140,20 @@ async function tellTwins(tab: Tab, view: Viewer) {
       // Also one that is still loading: it may have read the file before the save.
       const other = await twin.loading?.catch(() => undefined);
       if (other && twin.loading) await other.takeOver(view);
+      else if (view.secret) await hideTwin(twin);
     } catch (error) {
       toast(String(error));
     }
   }
+}
+
+/** The file of a sleeping tab has a password now: its changes leave the database. */
+async function hideTwin(tab: Tab) {
+  const { draft } = tab;
+  if (rowOf(draft) === null) return;
+  const hidden = await hideDraft(draft!);
+  if (tab.draft === draft) tab.draft = hidden;
+  saveSoon();
 }
 
 function saveCurrent() {
@@ -164,7 +186,7 @@ let storing: Promise<unknown> = Promise.resolve();
 function store(): Promise<unknown> {
   clearTimeout(saveTimer);
   if (!restored) return Promise.resolve();
-  const files = { tabs: tabs.items.map((tab) => ({ ...saved(tab), draft: tab.draft })), active: tabs.active };
+  const files = { tabs: tabs.items.map((tab) => ({ ...saved(tab), draft: rowOf(tab.draft) })), active: tabs.active };
   const session: Session = { ...files, invert, theme };
   const stored = storing.then(() => invoke("save_session", { session }));
   storing = stored.catch(() => {});
@@ -200,10 +222,10 @@ async function load(tab: Tab) {
   if (tab.loading !== loading) return view.close(); // the tab was closed meanwhile
   if (tab.view) return;
   tab.view = view;
-  tab.failed = false;
+  tab.failed = tab.fresh = false;
   tab.left = performance.now();
   if (tab.history) view.history = tab.history;
-  if (!view.dirty) dropDraft(tab); // the file has the same changes by now
+  tidyDraft(tab); // the file can have the same changes by now
 }
 
 /** Takes the view of the active tab away, but leaves the last one that was drawn on screen, out of reach. */
@@ -262,8 +284,9 @@ async function show() {
       tab.failed = true;
       next ??= tabs.byRecency().find((t) => !t.failed);
       if (!active || !next) return;
-    } else {
-      toast(String(error));
+    } else if (error === NO_PASSWORD && !tab.fresh) tabs.close(i, discard(tab));
+    else {
+      if (error !== NO_PASSWORD) toast(String(error));
       discard(tab);
       tabs.remove(i);
     }
@@ -303,14 +326,13 @@ let falling = false;
 /** The last run of `sleepTabs`; never rejects. */
 let sleeping: Promise<void> = Promise.resolve();
 
-/** Keeps the unsaved changes of a tab in the database; rejects when that fails. */
+/** Keeps the unsaved changes of a tab for when it is asleep; rejects when that fails. */
 async function keepDraft(tab: Tab, view: Viewer) {
-  const changes = await view.draft();
-  tab.draft = await invoke<number>("save_draft", { id: tab.draft ?? null, path: tab.path, changes });
-  await store(); // from here on a crash does not lose them
+  tab.draft = await writeDraft(view, tab.path, tab.draft);
+  await store(); // from here on a crash does not lose those in the database
 }
 
-/** Frees the tabs not used for a while, keeping their changes in the database; when that fails a tab stays awake. */
+/** Frees the tabs not used for a while, keeping their changes; when that fails a tab stays awake. */
 async function sleepTabs() {
   falling = true;
   const messages: string[] = [];
@@ -373,6 +395,7 @@ async function openPaths(paths: string[]) {
         const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
         tab = { path, place: place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 } };
         tabs.insert(tab);
+        if (first) tab.fresh = true;
       }
       if (!first) continue;
       await activate(tabs.items.indexOf(tab));
@@ -398,6 +421,14 @@ async function openDialog() {
 }
 
 const focusContent = () => shown?.el.focus();
+
+async function switchPassword() {
+  try {
+    await pdf()?.switchPassword();
+  } catch (error) {
+    toast(String(error));
+  }
+}
 
 async function highlightList() {
   const view = shown;
@@ -509,6 +540,7 @@ const actions: Record<Title, () => void> = {
   open: () => void openDialog(),
   save: saveCurrent,
   quit: () => void getCurrentWindow().close(),
+  "set or remove password": () => void switchPassword(),
   "close tab": () => void closeTab(),
   "close all tabs": () => void closeAllTabs(),
   "reopen closed tab": reopenTab,
@@ -516,12 +548,15 @@ const actions: Record<Title, () => void> = {
   help,
 };
 
+/** Commands that a key held down does not repeat. */
+const ONCE: Title[] = ["help", "switch tab", "set or remove password"];
+
 addEventListener("keydown", (e) => {
   if (modal()) return;
   const command = commandFor(e);
   if (command) {
     e.preventDefault(); // also keeps an N from being typed into the note editor it opens
-    if ((command.title === "help" || command.title === "switch tab") && e.repeat) return; // still held from closing it
+    if (ONCE.includes(command.title) && e.repeat) return; // still held from closing it, or from removing the password
     closeBox();
     const available = (!command.file || tabs.items.length > 0) && !(command.pdf && isEpub(tabs.current!.path));
     if (available) actions[command.title]();

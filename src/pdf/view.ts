@@ -4,11 +4,11 @@ import { hidePreview, type Row, showPreview } from "../annotations";
 import { type Entry, flatten } from "../bookmarks";
 import { History } from "../history";
 import type { Result } from "../merge";
-import { openEditor, openNote } from "../palette";
+import { askPassword, openEditor, openNote } from "../palette";
 import { Search } from "../search";
-import type { Place, Viewer } from "../viewer";
+import { NO_PASSWORD, type Place, type Viewer } from "../viewer";
 import type { Mark } from "./changes";
-import { PdfDocument, type Target } from "./document";
+import { LOCKED, PdfDocument, type Target } from "./document";
 import {
   GAP, type Layout, layout, pageNumber, rotated, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible,
 } from "./layout";
@@ -40,6 +40,8 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 8;
 /** Pixels a press may move and still be a click. */
 const DRAG = 4;
+/** Shown while the PDF has a password. */
+const LOCK = `<svg viewBox="0 0 10 13"><path d="M1 6h8v6H1zM3 6V3.5a2 2 0 0 1 4 0V6" /></svg>`;
 const measure = document.createElement("canvas").getContext("2d")!;
 
 /** A box over one quad of a page shown at `scale`. */
@@ -49,6 +51,27 @@ function quadBox([ulx, uly, urx, ury, llx, lly]: Quad, scale: number) {
   const height = Math.hypot(llx - ulx, lly - uly) * scale;
   box.style.cssText = `font-size:${height}px;left:${ulx * scale}px;top:${uly * scale}px;width:${width}px;height:${height}px;transform:rotate(${Math.atan2(ury - uly, urx - ulx)}rad)`;
   return box;
+}
+
+/** Opens the document, asking for its password when it has one that is not known. */
+async function openDocument(path: string): Promise<PdfDocument> {
+  const name = path.split(/[\\/]/).pop()!;
+  let doc: PdfDocument | undefined;
+  /** What is wrong with a password; nothing once the document is open. */
+  const attempt = async (password?: string) => {
+    try {
+      doc = await PdfDocument.open(path, password);
+    } catch (error) {
+      if (error !== LOCKED) throw error;
+      return `Wrong password for ${name}`;
+    }
+  };
+  if (await attempt()) {
+    const before = document.activeElement as HTMLElement | null;
+    await askPassword(`Password for ${name}`, true, attempt, () => before?.focus());
+  }
+  if (!doc) throw NO_PASSWORD;
+  return doc;
 }
 
 /** Continuous vertical scroll over one PDF; only the pages near the viewport exist in the DOM. */
@@ -95,7 +118,10 @@ export class PdfView implements Viewer {
   private readonly resize = new ResizeObserver(() => this.relayout());
 
   private constructor(private readonly doc: PdfDocument, private readonly onError: (message: string) => void) {
-    doc.onDirty = () => PdfView.onDirty();
+    doc.onDirty = () => {
+      this.showLock();
+      PdfView.onDirty();
+    };
     doc.onReload = (resized) => this.reload(resized);
     this.el.className = "scroll";
     this.el.tabIndex = -1;
@@ -105,6 +131,8 @@ export class PdfView implements Viewer {
     this.number.tabIndex = -1;
     this.total.data = ` / ${this.pageCount}`;
     this.counter.append(this.number, this.total);
+    this.counter.insertAdjacentHTML("beforeend", LOCK);
+    this.showLock();
     this.listenToNumber();
     this.el.append(this.content);
     this.layer.className = "view";
@@ -145,7 +173,7 @@ export class PdfView implements Viewer {
 
   /** With a `draft` the tab slept with unsaved changes, which come back. */
   static async open(path: string, onError: (message: string) => void, draft?: string): Promise<PdfView> {
-    const doc = await PdfDocument.open(path);
+    const doc = await openDocument(path);
     try {
       if (draft !== undefined) await doc.wake(draft);
     } catch (error) {
@@ -200,6 +228,27 @@ export class PdfView implements Viewer {
 
   get dirty() {
     return this.doc.dirty;
+  }
+
+  get secret() {
+    return this.doc.secret;
+  }
+
+  private showLock() {
+    this.counter.classList.toggle("locked", this.doc.locked);
+  }
+
+  /** Removes the password, or asks for a new one when there is none. */
+  switchPassword(): Promise<void> {
+    if (this.doc.locked) return this.doc.protect(null);
+    return askPassword("New password", false, async (typed) => {
+      if (!typed) return;
+      try {
+        await this.doc.protect(typed);
+      } catch (error) {
+        return String(error);
+      }
+    }, () => this.el.focus());
   }
 
   save(force: boolean) {
