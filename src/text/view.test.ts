@@ -195,6 +195,19 @@ it("can still undo after sleeping without unsaved changes", async () => {
   expect([textOf(view), view.dirty]).toEqual(["theirs", false]);
 });
 
+it("splits and joins a huge line", async () => {
+  const long = "ab ".repeat(50_000);
+  disk["a.txt"] = long;
+  const view = await open();
+  view.type();
+  editorOf(view).dispatch({ selection: { anchor: 70_000 } });
+  press("Enter");
+  expect(textOf(view)).toBe(`${long.slice(0, 70_000)}\n${long.slice(70_000)}`);
+  expect(editorOf(view).state.selection.main.head).toBe(70_001);
+  press("KeyZ", CTRL);
+  expect([textOf(view) === long, view.dirty, view.writing]).toEqual([true, false, true]);
+});
+
 it("searches like in the other files", async () => {
   disk["a.txt"] = Array.from({ length: 2500 }, (_, i) => (i % 1000 === 500 ? "ĐỌC  sách đọc" : "x")).join("\n");
   const view = await open();

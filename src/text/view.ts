@@ -2,7 +2,7 @@ import {
   history, indentLess, insertNewlineKeepIndent, insertTab, redo, selectAll, standardKeymap, undo,
 } from "@codemirror/commands";
 import { syntaxHighlighting } from "@codemirror/language";
-import { Compartment, type Extension, type Range } from "@codemirror/state";
+import { Compartment, type Extension } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, keymap, type ViewUpdate } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { invoke } from "@tauri-apps/api/core";
@@ -16,17 +16,28 @@ import { keepEndings } from "./endings";
 import { formatOf } from "./formats";
 import { linkAt, linkFinder } from "./links";
 import { follow, type Match, replacing } from "./replace";
+import { LIMIT, readable, rowsOf, treeFormat } from "./tree";
+import { type Mark, TreeView } from "./tree-view";
 
 /** What a tab keeps while it sleeps, besides its unsaved changes. */
-interface Kept { jumps: History<number>; undo?: Undo }
+interface Kept { jumps: History<number>; undo?: Undo; folds?: number[] }
+/** What shows the text: the editor, or a tree. */
+type Page = Pick<TreeView, "scrollDOM" | "contentDOM" | "defaultLineHeight" | "coordsAtPos" | "posAtCoords" | "focus">;
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
 /** Lines searched in one go. */
 const UNIT = 5000;
 
-const MATCH = Decoration.mark({ class: "match" });
-const CURRENT = Decoration.mark({ class: "match current" });
+/** Characters from which a line is slow to draw as a whole. */
+const HUGE = 100_000;
+
+const MATCH = "match";
+const CURRENT = "match current";
+
+/** Hides all of the text, so that an editor under a tree has nothing to draw. */
+const COVER = EditorView.decorations.compute(["doc"], ({ doc }) =>
+  doc.length ? Decoration.set(Decoration.replace({ block: true }).range(0, doc.length)) : Decoration.none);
 
 const KEYS = keymap.of([
   { key: "Mod-z", run: undo, preventDefault: true },
@@ -47,10 +58,11 @@ export class TextView implements Editable {
   dirty = false;
   onMove = () => {};
   private readonly editor: EditorView;
-  /** Scrolls; has the keyboard while not typing. */
-  private readonly el: HTMLElement;
+  /** Over the editor, while the text is one that can be shown as a tree. */
+  private tree?: TreeView;
   private readonly editable = new Compartment();
   private readonly format = new Compartment();
+  private readonly cover = new Compartment();
   private readonly extensions: Extension;
   private doc!: TextDocument;
   private jumps = new History<number>();
@@ -72,7 +84,9 @@ export class TextView implements Editable {
       drawSelection(),
       syntaxHighlighting(classHighlighter),
       this.format.of(format),
-      EditorView.decorations.of((view) => this.matches(view)),
+      this.cover.of([]),
+      EditorView.decorations.of((view) => Decoration.set(view.visibleRanges.flatMap(({ from, to }) =>
+        this.marks(from, to).map((mark) => Decoration.mark({ class: mark.class }).range(mark.from, mark.to))), true)),
       EditorView.updateListener.of((update) => this.updated(update)),
       EditorView.domEventHandlers({
         // Without a selection these would take the whole line.
@@ -84,24 +98,36 @@ export class TextView implements Editable {
     ];
     this.layer.className = "view source";
     this.editor = new EditorView({ parent: this.layer });
-    this.el = this.editor.scrollDOM;
-    this.el.tabIndex = -1;
-    this.el.addEventListener("keydown", (e) => this.press(e));
-    this.el.addEventListener("scroll", () => {
+    this.listen(this.editor);
+  }
+
+  private get page(): Page {
+    return this.tree ?? this.editor;
+  }
+
+  /** Scrolls; has the keyboard while not typing. */
+  private get el() {
+    return this.page.scrollDOM;
+  }
+
+  private listen({ scrollDOM: el }: Page) {
+    el.tabIndex = -1;
+    el.addEventListener("keydown", (e) => this.press(e));
+    el.addEventListener("scroll", () => {
       this.moved = true;
       showAddress(); // the link may have moved away from the pointer
       this.onMove();
     });
-    this.el.addEventListener("mousemove", (e) => {
+    el.addEventListener("mousemove", (e) => {
       const url = e.buttons === 0 ? this.linkUnder(e) : undefined;
-      this.el.classList.toggle("on-link", url !== undefined);
+      el.classList.toggle("on-link", url !== undefined);
       showAddress(url);
     });
-    this.el.addEventListener("mouseleave", () => showAddress());
-    this.el.addEventListener("click", (e) => {
+    el.addEventListener("mouseleave", () => showAddress());
+    el.addEventListener("click", (e) => {
       const url = e.ctrlKey ? this.linkUnder(e) : undefined;
       if (url) void invoke("open_link", { url }).catch((error) => this.onError(String(error)));
-      else if (!e.ctrlKey && this.editor.contentDOM.contains(e.target as Node) && this.editor.state.selection.main.empty) {
+      else if (!this.tree && !e.ctrlKey && this.editor.contentDOM.contains(e.target as Node) && this.editor.state.selection.main.empty) {
         this.type();
       }
     });
@@ -116,7 +142,32 @@ export class TextView implements Editable {
     view.doc = doc;
     view.editor.setState(state);
     view.dirty = doc.dirty(state);
+    view.choose();
     return view;
+  }
+
+  /** Shows the text as a tree when it is of a type that has one, not too large and not too broken. */
+  private choose() {
+    const { state } = this.editor;
+    const { length } = state.doc;
+    const fits = state.facet(treeFormat).length > 0 && length <= LIMIT && readable(this.tree?.rows ?? rowsOf(state), length);
+    if (fits === !!this.tree) return;
+    const at = this.spot;
+    const focused = this.layer.contains(document.activeElement);
+    this.tree?.close();
+    this.tree = fits
+      ? new TreeView(this.editor, { marks: (from, to) => this.marks(from, to), type: () => this.type(), stopTyping: () => this.stopTyping() })
+      : undefined;
+    this.editor.dom.hidden = fits;
+    this.editor.dispatch({ effects: this.cover.reconfigure(fits ? COVER : []) });
+    if (this.tree) {
+      this.listen(this.tree);
+      this.layer.append(this.tree.scrollDOM);
+    }
+    this.relayout();
+    this.goto(at);
+    if (this.writing) this.tree?.type();
+    if (focused) this.focus();
   }
 
   mount(parent: HTMLElement, place: Place = this.place()) {
@@ -137,29 +188,33 @@ export class TextView implements Editable {
 
   close() {
     this.unmount();
+    this.tree?.close();
     this.editor.destroy();
   }
 
   focus() {
-    if (this.writing) this.editor.focus();
+    if (this.writing || this.tree) this.page.focus();
     else this.el.focus({ preventScroll: true });
   }
 
   get history(): Kept {
-    return { jumps: this.jumps, undo: this.doc.undo(this.editor.state) };
+    return { jumps: this.jumps, undo: this.doc.undo(this.editor.state), folds: this.tree?.folds };
   }
 
-  set history({ jumps, undo }: Kept) {
+  set history({ jumps, undo, folds }: Kept) {
     this.jumps = jumps;
-    if (undo) this.editor.setState(this.doc.withUndo(this.editor.state, undo, this.extensions));
+    if (this.tree && folds) this.tree.folds = folds;
+    if (!undo) return;
+    this.editor.setState(this.doc.withUndo(this.editor.state, undo, this.extensions));
+    if (this.tree) this.editor.dispatch({ effects: this.cover.reconfigure(COVER) });
   }
 
   /** `page` is the first visible line, `part` how far into it the first visible row starts. */
   place(): Place {
     if (this.moved && this.layer.isConnected) {
-      const { left } = this.editor.contentDOM.getBoundingClientRect();
-      const y = this.el.getBoundingClientRect().top + this.editor.defaultLineHeight / 2;
-      this.top = this.editor.posAtCoords({ x: left, y }, false);
+      const { left } = this.page.contentDOM.getBoundingClientRect();
+      const y = this.el.getBoundingClientRect().top + this.page.defaultLineHeight / 2;
+      this.top = this.page.posAtCoords({ x: left, y }, false);
       this.moved = false;
     }
     const line = this.editor.state.doc.lineAt(this.top);
@@ -167,12 +222,13 @@ export class TextView implements Editable {
   }
 
   relayout() {
+    this.tree?.relayout();
     this.editor.requestMeasure();
   }
 
   /** Previous or next screen; not a jump. */
   turn(step: number) {
-    this.el.scrollBy(0, step * (this.el.clientHeight - this.editor.defaultLineHeight));
+    this.el.scrollBy(0, step * (this.el.clientHeight - this.page.defaultLineHeight));
   }
 
   first() {
@@ -207,13 +263,14 @@ export class TextView implements Editable {
   private goto(to: number, down = 0) {
     this.top = Math.min(to, this.editor.state.doc.length);
     this.moved = down !== 0;
+    if (this.tree) this.tree.goto(this.top, down);
     const yMargin = this.top ? down : this.el.clientHeight; // the space above the first line too
     this.editor.dispatch({ effects: EditorView.scrollIntoView(this.top, { y: "start", yMargin }) });
     this.onMove();
   }
 
   private onScreen(at: number) {
-    const spot = this.editor.coordsAtPos(at);
+    const spot = this.page.coordsAtPos(at);
     const { top, bottom } = this.el.getBoundingClientRect();
     return !!spot && spot.top >= top && spot.bottom <= bottom;
   }
@@ -222,8 +279,8 @@ export class TextView implements Editable {
   zoomBy(factor: number, clientX: number, clientY: number) {
     const zoom = Math.max(MIN_ZOOM, Math.min(this.zoom * factor, MAX_ZOOM));
     if (zoom === this.zoom) return;
-    const at = this.editor.posAtCoords({ x: clientX, y: clientY }, false);
-    const row = this.editor.coordsAtPos(at);
+    const at = this.page.posAtCoords({ x: clientX, y: clientY }, false);
+    const row = this.page.coordsAtPos(at);
     this.setZoom(zoom);
     this.goto(at, (row?.top ?? clientY) - this.el.getBoundingClientRect().top);
   }
@@ -231,6 +288,7 @@ export class TextView implements Editable {
   private setZoom(zoom: number) {
     this.zoom = zoom;
     this.layer.style.setProperty("--zoom", String(zoom));
+    this.tree?.relayout();
   }
 
   selectedText() {
@@ -245,6 +303,11 @@ export class TextView implements Editable {
     const id = keyId(e);
     if (this.writing) {
       if (id === "Escape") this.stopTyping();
+      return;
+    }
+    if (this.tree?.press(id)) {
+      e.preventDefault();
+      e.stopPropagation(); // left and right would turn the page
       return;
     }
     const type = () => this.type();
@@ -266,22 +329,43 @@ export class TextView implements Editable {
     this.writing = true;
     const { head } = this.editor.state.selection.main;
     this.editor.dispatch({
-      effects: this.editable.reconfigure(EditorView.editable.of(true)),
+      effects: this.tree ? [] : this.editable.reconfigure(EditorView.editable.of(true)),
       selection: this.onScreen(head) ? undefined : { anchor: this.spot },
     });
-    this.editor.focus();
+    this.tree?.type();
+    this.page.focus();
   }
 
   private stopTyping() {
+    if (!this.writing) return;
     this.writing = false;
+    this.tree?.leave();
     this.focus();
+    this.choose();
     this.editor.dispatch({ effects: this.editable.reconfigure(EditorView.editable.of(false)) });
   }
 
-  private updated({ docChanged }: ViewUpdate) {
-    if (!docChanged) return;
+  private updated(update: ViewUpdate) {
+    this.tree?.update(update);
+    if (!update.docChanged) return;
+    if (!this.tree) this.redrawSplit(update);
     this.moved = true;
     this.check();
+    if (!this.writing) this.choose();
+  }
+
+  /** Draws a huge line afresh when it was split or joined: the editor would first draw all of it, for seconds. */
+  private redrawSplit({ startState, state, changes }: ViewUpdate) {
+    if (startState.doc.lines === state.doc.lines) return;
+    let huge = false;
+    changes.iterChangedRanges((_from, _to, from, to) => {
+      huge ||= [from, to].some((at) => state.doc.lineAt(at).length > HUGE);
+    });
+    if (!huge) return;
+    const { scrollTop } = this.el;
+    this.editor.setState(state);
+    this.el.scrollTop = scrollTop;
+    this.editor.dispatch({ effects: EditorView.scrollIntoView(state.selection.main.head) });
   }
 
   /** Tells when there are unsaved changes, or none any more. */
@@ -302,6 +386,7 @@ export class TextView implements Editable {
     const format = await formatOf(path);
     await this.doc.saveAs(this.editor.state, path);
     this.editor.dispatch({ effects: this.format.reconfigure(format) });
+    this.choose();
     this.check();
   }
 
@@ -319,7 +404,7 @@ export class TextView implements Editable {
       const url = find(this.editor, target as Element);
       if (url) return url;
     }
-    const at = this.editor.posAtCoords({ x, y });
+    const at = this.page.posAtCoords({ x, y });
     if (at === null) return;
     const line = this.editor.state.doc.lineAt(at);
     // Only what is near: a file can be one line of megabytes.
@@ -351,6 +436,7 @@ export class TextView implements Editable {
         const match = search.current;
         if (go && match) {
           // Typing starts there then.
+          this.tree?.unfold(match.from);
           this.editor.dispatch({ selection: { anchor: match.from } });
           if (!this.onScreen(match.from)) this.jump(match.from, this.el.clientHeight / 4);
         } else this.editor.dispatch({}); // draws the matches again
@@ -388,19 +474,13 @@ export class TextView implements Editable {
     this.editor.dispatch({});
   }
 
-  /** Marks the matches that are near the screen. */
-  private matches({ state, visibleRanges }: EditorView) {
-    if (!this.search) return Decoration.none;
+  /** The matches in a stretch of the text. */
+  private marks(from: number, to: number): Mark[] {
+    if (!this.search) return [];
     const { units, current } = this.search;
-    const found: Range<Decoration>[] = [];
-    for (const { from, to } of visibleRanges) {
-      const unit = (at: number) => Math.floor((state.doc.lineAt(at).number - 1) / UNIT);
-      for (let n = unit(from); n <= unit(to); n++) {
-        for (const match of units[n] ?? []) {
-          if (match.to > from && match.from < to) found.push((match === current ? CURRENT : MATCH).range(match.from, match.to));
-        }
-      }
-    }
-    return Decoration.set(found, true);
+    const unit = (at: number) => Math.floor((this.editor.state.doc.lineAt(at).number - 1) / UNIT);
+    const near = units.slice(unit(from), unit(to) + 1).flatMap((found) => found ?? []);
+    return near.filter((match) => match.to > from && match.from < to)
+      .map((match) => ({ from: match.from, to: match.to, class: match === current ? CURRENT : MATCH }));
   }
 }

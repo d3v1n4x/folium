@@ -14,6 +14,9 @@ A minimal, keyboard-driven PDF/EPUB reader and text editor (txt, md, json, xml) 
   a save asks before it overwrites
 - Markdown always formatted, with tables, checkboxes and the pictures stored on this computer (none from the web); only
   the line being edited shows its markup, a code block or a table as a whole
+- JSON and XML as a tree that folds, walked and edited row by row: only what is edited changes in the file, and what is
+  invalid shows in red. Files above 1.5 million characters, with very many rows or too broken for a tree show as coloured
+  source; a value above 5000 characters is cut with `…` until it is edited
 - Several files open at once, each loaded when first used; opening one that is already open asks whether to use its tab
 - Each tab has its own unsaved changes, also on the same file. When another tab on the file saves, it takes over what
   does not touch them; what both changed is settled in a small window when it saves itself: local | result | incoming,

@@ -56,6 +56,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .source .cm-content { padding: 12px 0; user-select: text; caret-color: var(--fg); }
 .source .cm-line { padding: 0 20px; }
 .source .cm-scroller.on-link .cm-content { cursor: pointer; }
+/* JSON and XML: a tree over the hidden editor, whose row being edited is a small editor. */
+.source .cm-editor[hidden] { display: none !important; }
+.tree { position: relative; height: 100%; overflow: auto; outline: none; overflow-anchor: none; color: var(--text); font-size: calc(var(--zoom, 1) * 13px); font-variant-ligatures: none; line-height: 1.6; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); }
+.tree > div { position: relative; min-height: 100%; cursor: text; }
+.tree.on-link > div { cursor: pointer; }
+.tree .ruler { position: fixed; visibility: hidden; }
+.tree .row { position: absolute; left: 0; right: 0; padding: 0 20px 0 calc(20px + min(var(--depth) * 2ch, 50%) + 2ch); white-space: break-spaces; overflow-wrap: anywhere; user-select: text; }
+.tree .row.current { background: var(--dim); }
+.tree .row.broken, .tree .row.broken span { color: var(--broken); }
+.tree .fold { position: absolute; width: 2ch; margin-left: -2ch; color: var(--faint); cursor: pointer; user-select: none; }
+.tree .selected { background: var(--selected); }
+.tree .cm-editor { height: auto; }
+.tree .cm-content, .tree .cm-line { padding: 0; }
 .source .cm-cursor { border-left: 2px solid var(--fg); }
 .source .cm-selectionBackground, .source .cm-focused .cm-selectionBackground { background: var(--selected) !important; }
 .source .match { background: var(--match); }
