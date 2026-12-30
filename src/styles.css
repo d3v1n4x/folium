@@ -108,6 +108,16 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .box.toc li.dragged { opacity: 0.4; }
 .box.toc li.empty { opacity: 0.6; cursor: default; }
 
+/* Local, result and incoming side by side, with a tick before those that are accepted. */
+.box.conflicts { width: min(1100px, 94%); }
+.box.conflicts > div, .box.conflicts li { display: grid; grid-template-columns: 1ch repeat(3, minmax(0, 1fr)); gap: 0 16px; padding: 6px 12px; }
+.box.conflicts > div, .box.conflicts small, .box.conflicts .nothing { opacity: 0.6; }
+.box.conflicts ul { max-height: 70vh; }
+.box.conflicts li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.box.conflicts li + li { border-top: 1px solid var(--dim); }
+.box.conflicts small { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.box.conflicts textarea { field-sizing: content; padding: 0; }
+
 /* The page of a PDF. Right of it is the scrollbar. */
 .counter {
   position: fixed; bottom: 8px; right: 20px; z-index: 3; padding: 2px 8px; pointer-events: none;

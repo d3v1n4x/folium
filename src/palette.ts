@@ -3,7 +3,8 @@ import { keyId } from "./keymap";
 
 export interface Item { label: string; hint?: string; run: () => void }
 /** Each kind of popup has a place of its own. */
-export type Kind = "bookmarks" | "editor" | "help" | "highlights" | "note" | "question" | "search" | "tabs" | "theme";
+export type Kind =
+  | "bookmarks" | "conflicts" | "editor" | "help" | "highlights" | "note" | "question" | "search" | "tabs" | "theme";
 /** The top left corner of a popup, in window pixels. */
 export interface Corner { x: number; y: number }
 type Corners = Partial<Record<Kind, Corner>>;

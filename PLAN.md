@@ -686,7 +686,7 @@ popup dragged, reopened, and reopened after a restart; reordering bookmarks and 
 text selects; Ctrl+click on a link and a note still works.
 **User test:** Ctrl+Tab, release, walk, Enter; drag the search box and a note, reopen them.
 
-## Slice 25: merge core and conflict window. State: todo
+## Slice 25: merge core and conflict window. State: verified
 Depends on: 24. Files: `src/merge.ts`, `src/conflicts.ts`, their tests, `src/styles.css`.
 **Build:** SPEC "The same file in several tabs", without connecting it to a file format yet.
 - `merge.ts` is pure logic. A tab's changes are a set of items, each with a key, the value it had when the tab first changed it
@@ -699,6 +699,20 @@ Depends on: 24. Files: `src/merge.ts`, `src/conflicts.ts`, their tests, `src/sty
 - The conflict window takes a list of conflicts (local, incoming, optional caption, whether the result can be typed) and
   resolves to the results, or null on Esc. It is a `frame()` that keeps itself (`modal()`), wider than the others.
 - Applying results: the result becomes the tab's change for that item; equal to incoming means no change is left.
+
+**Notes:**
+- `openConflicts(conflicts, onClose)` gives one `Result` per conflict (`"local"`, `"incoming"`, `{ text }` untrimmed) or null on Esc; never
+  call it with an empty list. It waits for a question already on screen. `typed` is `false`, `"names"` or `"text"`; a null side shows
+  "deleted".
+- Items: `record`, `applied`, `mergeItems(before, changes, saved, rules)`, `resolveItems`, `noteConflict`, `noteResult`; changes map a
+  key to `{ base, mine, twin? }`. On waking `before` is empty.
+- Bookmarks: `mergeTree(base, mine, saved, moves)` returns `{ base, mine, moves, conflicts, resolve(results) }`. They are two trees plus
+  `moves`, not items; a draft must store all three. After `resolve`, `saved` is the base and `moves` is empty.
+- A new item needs a temporary key that no saved item can ever have (not a PDF object number). An entry kept although the file
+  deleted it has a dead key and is written as new.
+- A tab's own save does not go through `mergeItems`: edits made during it are rebased on what was written.
+- Nothing opens the window yet: slice 26 adds it to `README.md` and the help. Text lines (33) and the password (28) have no merge yet.
+- Agent builds need `LIBCLANG_PATH=C:\Program Files\LLVM\bin`, always the same, or MuPDF is recompiled.
 
 **Done:** tests for every kind of conflict and non-conflict in SPEC, repeated merges, tree merges (moved, deleted and added
 around each other) and every key of the window, including changing an accepted conflict; all tests and the build pass; window
