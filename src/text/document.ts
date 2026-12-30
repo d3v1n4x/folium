@@ -1,6 +1,7 @@
 import { historyField, redoDepth, undoDepth } from "@codemirror/commands";
 import { EditorState, type Extension, RangeSet, Text } from "@codemirror/state";
 import { invoke } from "@tauri-apps/api/core";
+import { UNTITLED } from "../tabs";
 import { type Ending, type Endings, otherEndings, packSteps, readEndings, unpackSteps, withEndings } from "./endings";
 
 interface File { text: string; encoding: string; hash: string }
@@ -10,6 +11,9 @@ interface Saved extends Endings { doc: Text; encoding: string; hash: string }
 export interface Undo { hash: string; state: Packed }
 type Packed = { doc?: string; usual: Ending; steps: ReturnType<typeof packSteps> } & Record<string, unknown>;
 interface Draft { saved: File; state: Packed }
+
+/** What a tab without a file starts from. */
+const NEW: File = { text: "", encoding: "utf8", hash: "" };
 
 const FIELDS = { history: historyField, others: otherEndings };
 
@@ -30,11 +34,11 @@ const savedAs = ({ text, encoding, hash }: File, usual?: Ending): Saved =>
 
 /** The text file of one tab. The editor holds the text itself, whose state goes in and out here. */
 export class TextDocument {
-  private constructor(private readonly path: string, private saved: Saved) {}
+  private constructor(private path: string, private saved: Saved) {}
 
   /** Reads the file; with a `draft` the tab slept with unsaved changes, which come back. */
   static async open(path: string, extensions: Extension, draft?: string) {
-    const file = await invoke<File>("open_text", { path });
+    const file = path === UNTITLED ? NEW : await invoke<File>("open_text", { path });
     if (draft === undefined) {
       const doc = new TextDocument(path, savedAs(file));
       const others = otherEndings.init(() => doc.saved.others);
@@ -59,8 +63,17 @@ export class TextDocument {
 
   /** Writes the text; rejects with "changed" when another program wrote the file and `force` is off. */
   async save(state: EditorState, force: boolean) {
-    if (!this.dirty(state)) return;
-    const { path, saved } = this;
+    if (this.dirty(state)) await this.write(state, this.path, force);
+  }
+
+  /** Writes the text to another file, also over an existing one, and goes on with that. */
+  async saveAs(state: EditorState, path: string) {
+    await this.write(state, path, true);
+    this.path = path;
+  }
+
+  private async write(state: EditorState, path: string, force: boolean) {
+    const { saved } = this;
     const { hash, encoding } = saved;
     const written = await invoke<string>("save_text", { path, hash, force, encoding, text: this.textOf(state) });
     this.saved = { ...saved, doc: state.doc, others: state.field(otherEndings), hash: written };

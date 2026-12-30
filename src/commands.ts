@@ -9,6 +9,8 @@ interface Command {
   pdf?: boolean;
   /** Means nothing for a text file. */
   book?: boolean;
+  /** Only for a text file. */
+  text?: boolean;
 }
 
 /** One registry for the keymap and the help; `main.ts` has what each command does. */
@@ -30,6 +32,8 @@ export const COMMANDS = [
   { title: "bookmarks", key: "Ctrl+KeyB", file: true, book: true },
   { title: "highlight list", key: "Ctrl+KeyL", file: true, book: true },
   { title: "search", key: "Ctrl+KeyF", file: true },
+  { title: "find and replace", key: "Ctrl+KeyH", file: true, text: true },
+  { title: "new text file", key: "Ctrl+KeyN" },
   { title: "open", key: "Ctrl+KeyO" },
   { title: "save", key: "Ctrl+KeyS", file: true },
   { title: "quit", key: "Ctrl+KeyQ" },
@@ -56,6 +60,9 @@ const TEXT = [
   ["Ctrl+Z", "text file: undo"],
   ["Ctrl+Y", "text file: redo"],
   ["Ctrl+A", "text file: select all"],
+  ["Tab", "find and replace: go to the replacement, or back"],
+  ["Enter", "find and replace: next match; in the replacement, replace the match and go to the next"],
+  ["Ctrl+Enter", "find and replace: replace all"],
 ];
 
 /** The window that settles what two tabs on a file changed differently, before a save. */
@@ -79,7 +86,7 @@ export function commandFor(e: Parameters<typeof keyId>[0], typing = false): (Com
 export function helpLines(): string[] {
   const commands = COMMANDS.map((c: Command) => [
     c.key.replace(/Key|Arrow/g, "").replace("Slash", "/"),
-    c.title + (c.pdf ? " (PDF)" : ""),
+    c.title + (c.pdf ? " (PDF)" : c.text ? " (text file)" : ""),
   ]);
   return [...commands, ...MOUSE, ...TEXT, ...CONFLICTS].map(([keys, what]) => keys.padEnd(17) + what);
 }

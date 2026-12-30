@@ -99,6 +99,29 @@ export class Search<M> {
     this.report();
   }
 
+  /** Leaves out the current match, which `change` makes something else, and goes to the next one. */
+  drop(change: (match: M) => void) {
+    const { all, current } = this;
+    if (current === undefined) return;
+    const at = all.indexOf(current);
+    const unit = this.units.find((found) => found?.includes(current))!;
+    unit.splice(unit.indexOf(current), 1);
+    all.splice(at, 1);
+    this.current = all[at] ?? all[0];
+    change(current);
+    this.source.show(true);
+    this.report();
+  }
+
+  /** Leaves out every match and returns them. */
+  dropAll(): M[] {
+    const { all } = this;
+    this.units.length = 0;
+    this.current = undefined;
+    this.report();
+    return all;
+  }
+
   cancel() {
     this.cancelled = true;
   }

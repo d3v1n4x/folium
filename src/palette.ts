@@ -4,7 +4,8 @@ import { keyId } from "./keymap";
 export interface Item { label: string; hint?: string; run: () => void }
 /** Each kind of popup has a place of its own. */
 export type Kind =
-  | "bookmarks" | "conflicts" | "editor" | "help" | "highlights" | "note" | "password" | "question" | "search" | "tabs" | "theme";
+  | "bookmarks" | "conflicts" | "editor" | "help" | "highlights" | "note" | "password" | "question" | "replace"
+  | "search" | "tabs" | "theme";
 /** The top left corner of a popup, in window pixels. */
 export interface Corner { x: number; y: number }
 type Corners = Partial<Record<Kind, Corner>>;
@@ -130,7 +131,7 @@ function box(kind: Kind, onClose: () => void) {
   const input = document.createElement("input");
   input.spellcheck = false;
   el.append(input);
-  input.addEventListener("keydown", (e) => {
+  el.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.code === "Escape") closeBox();
   });
@@ -382,25 +383,61 @@ export function openNote(text: string, onClose: () => void) {
   body.focus();
 }
 
-/** Enter searches, then Enter / Shift+Enter walk the matches. Returns where to write "current / total". */
-export function openSearch(onFind: (query: string) => void, onStep: (by: number) => void, onClose: () => void) {
-  const { el, input } = box("search", onClose);
+/** Replaces the current match, or every one. */
+export interface Replace { one(text: string): void; all(text: string): void }
+
+/**
+ * Enter searches, then Enter / Shift+Enter walk the matches. With `replace` there is a second input, for the replacement:
+ * Enter there replaces the current match, and Ctrl+Enter in either every match. Returns where to write "current / total".
+ */
+export function openSearch(
+  onFind: (query: string) => void, onStep: (by: number) => void, onClose: () => void, replace?: Replace,
+) {
+  const { el, input } = box(replace ? "replace" : "search", onClose);
   el.classList.add("find");
   const count = document.createElement("span");
   el.append(count);
   let searched: string | null = null;
-  input.addEventListener("keydown", (e) => {
-    if (e.isComposing) return;
-    if (e.ctrlKey && e.code === "KeyF") {
-      e.preventDefault();
-      return input.select();
-    }
-    if (e.code !== "Enter" && e.code !== "NumpadEnter") return;
-    e.preventDefault();
-    if (input.value === searched) return onStep(e.shiftKey ? -1 : 1);
+  /** False when that was searched already. */
+  const search = () => {
+    if (input.value === searched) return false;
     searched = input.value;
     count.textContent = "";
     onFind(searched);
+    return true;
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.ctrlKey && e.code === (replace ? "KeyH" : "KeyF")) {
+      e.preventDefault();
+      return input.select();
+    }
+    if ((e.code !== "Enter" && e.code !== "NumpadEnter") || (replace && e.ctrlKey)) return;
+    e.preventDefault();
+    if (!search()) onStep(e.shiftKey ? -1 : 1);
   });
+  if (replace) {
+    el.classList.add("replace");
+    const other = document.createElement("input");
+    other.spellcheck = false;
+    input.placeholder = "find";
+    other.placeholder = "replace with";
+    el.append(other);
+    other.addEventListener("focus", search); // what Enter replaces can be seen before
+    el.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.code === "Tab") {
+        e.preventDefault();
+        (e.target === input ? other : input).focus();
+      } else if (e.code === "Enter" || e.code === "NumpadEnter") {
+        e.preventDefault();
+        if (e.ctrlKey) {
+          if (e.repeat) return;
+          search();
+          replace.all(other.value);
+        } else if (e.target === other) replace.one(other.value);
+      }
+    });
+  }
   return (text: string) => (count.textContent = text);
 }

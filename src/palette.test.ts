@@ -155,6 +155,34 @@ it("shows a new password while it is typed, and takes none with Esc", async () =
   expect(document.querySelector(".box")).toBeNull();
 });
 
+it("replaces with Enter in the second input and all with Ctrl+Enter, after searching", () => {
+  const log: string[] = [];
+  const add = (what: string) => (text: string | number) => log.push(`${what} ${text}`);
+  openSearch(add("find"), add("step"), () => log.push("closed"), { one: add("one"), all: add("all") });
+  const [find, other] = document.querySelectorAll<HTMLInputElement>(".box input");
+  const press = (on: HTMLElement, code: string, init: KeyboardEventInit = {}) =>
+    on.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true, cancelable: true, ...init }));
+  const done = () => log.splice(0);
+  find.value = "a";
+  press(find, "Enter");
+  press(find, "Enter");
+  press(find, "Enter", { shiftKey: true });
+  expect(done()).toEqual(["find a", "step 1", "step -1"]);
+  find.value = "b";
+  press(find, "Tab");
+  expect([document.activeElement, done()]).toEqual([other, ["find b"]]);
+  other.value = " c ";
+  press(other, "Enter");
+  press(other, "Enter", { ctrlKey: true });
+  press(other, "Enter", { ctrlKey: true, repeat: true });
+  press(other, "Tab");
+  expect([document.activeElement, done()]).toEqual([find, ["one  c ", "all  c "]]);
+  find.value = "d";
+  press(find, "Enter", { ctrlKey: true });
+  press(other, "Escape");
+  expect([document.querySelector(".box"), done()]).toEqual([null, ["find d", "all  c ", "closed"]]);
+});
+
 /** `count` highlights, the texts asked for and what was done to them. */
 function marks(count: number) {
   const log = { asked: new Set<number>(), gone: [] as number[], removed: [] as number[], closed: vi.fn() };
