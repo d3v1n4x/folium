@@ -877,7 +877,7 @@ Depends on: 29. Files: `src/main.ts`, `src/palette.ts`, `src/commands.ts`, `src/
 discarded; all tests and the build pass; seen in the real app.
 **User test:** Ctrl+N, type, wait for sleep, come back, save; Ctrl+H.
 
-## Slice 31: formatted Markdown. State: in progress
+## Slice 31: formatted Markdown. State: verified
 Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 **Build:** SPEC "Text files", the `md` point, as CodeMirror decorations over the source.
 - Only the lines being edited show their markup; not typing, none does. For a code block or a table that is the whole block. The
@@ -885,6 +885,14 @@ Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 - Pictures are read through Rust as `blob:` URLs, relative to the file; the CSP stays as it is, so nothing is fetched from the
   web. HTML in the file is shown as source, never run.
 - Only what is near the screen is decorated.
+
+**Notes:**
+- `FORMATS` loaders get the file's path: pictures are relative to it, so a tab that moves (slice 34) must reconfigure the format, as
+  `saveAs` does.
+- A format gives the addresses of links whose text hides them through `linkFinder` (`src/text/links.ts`). Rust `open_picture(file, path)`
+  refuses network and device paths.
+- Checkboxes are display only. A web picture shows its alt text as a link. A match inside hidden markup is counted but not visible.
+- Known limit: in one table of 20,000 rows each keystroke takes 0.1 to 0.4 s (the parser reads the whole table again).
 
 **Done:** tests for which markup is hidden where; all tests and the build pass; seen in the real app: each element of SPEC, dark and
 light, typing across lines, a 1 MB file scrolled and typed in smoothly.
