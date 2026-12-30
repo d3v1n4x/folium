@@ -3,7 +3,6 @@ import { type Anchor, EPUB, type TocItem } from "../../vendor/foliate-js/epub.js
 import * as CFI from "../../vendor/foliate-js/epubcfi.js";
 import { Overlayer } from "../../vendor/foliate-js/overlayer.js";
 import "../../vendor/foliate-js/paginator.js";
-import { BlobReader, BlobWriter, configure, TextWriter, ZipReader } from "../../vendor/foliate-js/vendor/zip.js";
 import { showAddress } from "../address";
 import { hidePreview, type Row, showPreview } from "../annotations";
 import { type Entry, flatten } from "../bookmarks";
@@ -54,11 +53,11 @@ const entries = (items: TocItem[]): Entry[] =>
   items.map(({ label, href, subitems }) => ({ title: label ?? "", href, children: entries(subitems ?? []) }));
 const books = new Map<string, Shared>();
 
-/** What is shared about a book, held until `release`. */
-async function share(path: string): Promise<Shared> {
+/** What is shared about the book opened as `id`, held until `release`. */
+async function share(id: number, path: string): Promise<Shared> {
   const key = path.toLowerCase();
   if (!books.has(key)) {
-    const { hash, highlights } = await invoke<{ hash: string; highlights: Stored[] }>("book_highlights", { path });
+    const { hash, highlights } = await invoke<{ hash: string; highlights: Stored[] }>("book_highlights", { id, path });
     const marks = highlights.map((mark, id) => ({ ...mark, id }));
     // Another tab may have loaded it in the meantime.
     if (!books.has(key)) {
@@ -117,17 +116,26 @@ const MAX_ZOOM = 4;
 /** Events inside a page do not reach the app's listeners, so they are repeated on the view. */
 const FORWARDED = ["keydown", "keyup", "mousedown", "mouseup", "mousemove", "wheel", "contextmenu"];
 
+interface OpenedBook { id: number; entries: [name: string, size: number][] }
+
 /** The book, and a way to read its files as they are now. */
-async function readBook(path: string, shared: Shared) {
-  const data = await invoke<ArrayBuffer>("read_file", { path });
-  configure({ useWebWorkers: false });
-  const entries = await new ZipReader(new BlobReader(new Blob([data]))).getEntries();
-  const files = new Map(entries.map((entry) => [entry.filename, entry]));
-  const loadText = async (name: string) =>
-    shared.written.get(name) ?? (await files.get(name)?.getData<string>(new TextWriter())) ?? null;
-  const loadBlob = async (name: string, type?: string) =>
-    (await files.get(name)?.getData<Blob>(new BlobWriter(type))) ?? null;
-  const getSize = (name: string) => files.get(name)?.uncompressedSize ?? 0;
+async function readBook({ id, entries }: OpenedBook, path: string) {
+  const files = new Map(entries.map(([name, size], index) => [name, { index, size }]));
+  const load = (name: string) => {
+    const file = files.get(name);
+    return file ? invoke<ArrayBuffer>("book_entry", { id, index: file.index }) : null;
+  };
+  const loadText = async (name: string) => {
+    const written = books.get(path.toLowerCase())?.written.get(name);
+    if (written !== undefined) return written;
+    const data = await load(name);
+    return data && new TextDecoder().decode(data);
+  };
+  const loadBlob = async (name: string, type?: string) => {
+    const data = await load(name);
+    return data && new Blob([data], { type });
+  };
+  const getSize = (name: string) => files.get(name)?.size ?? 0;
 
   if (files.has("META-INF/rights.xml") || hasDrm((await loadText("META-INF/encryption.xml")) ?? "")) {
     throw new Error("DRM-protected EPUB is not supported");
@@ -137,7 +145,8 @@ async function readBook(path: string, shared: Shared) {
   book.transformTarget.addEventListener("data", (e) => {
     const { detail } = e as CustomEvent<{ data: unknown; type: string }>;
     const transform =
-      detail.type === "text/css" ? scalable : /x?html/.test(detail.type) ? scalableMarkup : undefined;    if (!transform) return;
+      detail.type === "text/css" ? scalable : /x?html/.test(detail.type) ? scalableMarkup : undefined;
+    if (!transform) return;
     detail.data = Promise.resolve(detail.data).then((data) => (typeof data === "string" ? transform(data) : data));
   });
   return { book, read: loadText };
@@ -149,6 +158,8 @@ export class EpubView implements Viewer {
   readonly layer = this.el;
   history = new History<string>();
   private closed = false;
+  /** While `unmount` runs. */
+  private leaving = false;
   private pages?: Paginator;
   private cfi?: string;
   private zoom = 1;
@@ -165,6 +176,7 @@ export class EpubView implements Viewer {
   private search?: Search<Match>;
 
   private constructor(
+    private readonly id: number,
     private readonly book: EPUB,
     private readonly read: (name: string) => Promise<string | null>,
     private readonly shared: Shared,
@@ -172,15 +184,29 @@ export class EpubView implements Viewer {
   ) {
     this.el.className = "epub";
     this.el.tabIndex = -1;
+    // The section on screen stays loaded while the view is off it, so coming back only has to lay it out.
+    for (const section of book.sections) {
+      const { load, unload } = section;
+      let source: ReturnType<typeof load> | undefined;
+      section.load = () => (source ??= load());
+      section.unload = () => {
+        if (this.leaving) return;
+        source = undefined;
+        unload();
+      };
+    }
   }
 
   static async open(path: string, onError: (message: string) => void): Promise<EpubView> {
-    const shared = await share(path);
+    const opened = await invoke<OpenedBook>("open_book", { path });
+    // Finding the highlights hashes the whole book; meanwhile its contents are read.
+    const sharing = share(opened.id, path);
     try {
-      const { book, read } = await readBook(path, shared);
-      return new EpubView(book, read, shared, onError);
+      const [shared, { book, read }] = await Promise.all([sharing, readBook(opened, path)]);
+      return new EpubView(opened.id, book, read, shared, onError);
     } catch (error) {
-      release(shared);
+      void sharing.then(release, () => {});
+      void invoke("close_book", { id: opened.id });
       throw error;
     }
   }
@@ -210,14 +236,20 @@ export class EpubView implements Viewer {
     const target = this.cfi ? this.book.resolveCFI(this.cfi) : this.start();
     return new Promise<void>((resolve) => {
       void this.goto(target)
-        ?.then(() => this.page?.doc.fonts.ready)
+        ?.then(() => {
+          // Laid out by now, so the fonts it needs are known; `ready` alone would always take a frame.
+          const fonts = this.page?.doc.fonts;
+          return fonts?.status === "loading" ? fonts.ready : undefined;
+        })
         .then(() => this.pages === pages && resolve());
     });
   }
 
   /** A page frame cannot leave the document and come back, so the paginator is rebuilt on every mount. */
   unmount() {
+    this.leaving = true;
     if (this.pages?.getContents().length) this.pages.destroy();
+    this.leaving = false;
     this.pages = undefined;
     this.page = undefined;
     hidePreview();
@@ -232,6 +264,7 @@ export class EpubView implements Viewer {
     this.unmount();
     release(this.shared);
     this.book.destroy();
+    void invoke("close_book", { id: this.id });
   }
 
   place(): Place {

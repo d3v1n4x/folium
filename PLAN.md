@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (slices 0 to 16 are done, 17 to 23 are to do).
+**Testing mode: full run** (slices 0 to 16 are done, 17 to 23 are verified and wait for the user's test).
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -24,7 +24,7 @@ report just the status, the test command with its result line, and what later sl
 Chat with the user in casual Vietnamese. When revising something they already read, show only the change.
 
 ## Architecture
-- **Shell:** Tauri 2, portable exe. Plugins: single-instance, dialog.
+- **Shell:** Tauri 2, portable exe. Plugins: single-instance, dialog, opener.
 - **Frontend:** vanilla TypeScript + Vite, no UI framework. Vitest.
 - **PDF:** native MuPDF through the `mupdf` crate (checked: 0.8.0).
   - MuPDF types are treated as `!Send`: one dedicated Rust thread owns all PDF documents and takes requests over a
@@ -46,7 +46,7 @@ Chat with the user in casual Vietnamese. When revising something they already re
 
 Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `panel`,
 `search`, `effects`),
-`src-tauri/src/` (`pdf`, `epub`, `db`, `files`), `vendor/`, `fixtures/` (small PDF/EPUB files with Vietnamese text).
+`src-tauri/src/` (`pdf`, `epub`, `db`, `files`, `launch`, `window`), `vendor/`, `fixtures/` (small PDF/EPUB files with Vietnamese text).
 
 ## Verification for every slice
 `cargo test` + `npm test` on fixtures, including save-then-reopen wherever a file is written; then the user's manual
@@ -593,7 +593,7 @@ before and after sleep recorded here.
 
 **User test:** Ctrl+Tab back and forth; leave a tab with a new highlight for over 5 minutes, return to it.
 
-## Slice 23: faster opening, less memory, final build. State: todo
+## Slice 23: faster opening, less memory, final build. State: verified
 Depends on: 17 to 22. Files: `src/pdf/view.ts`, `src/epub/view.ts`, `src/main.ts`, `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`.
 **Build:** each point is measured with the method of slice 17 and dropped if it does not help.
 - `add()` queues text, links and marks of up to five pages on the single PDF thread before the first bitmap: render the
@@ -610,4 +610,39 @@ Depends on: 17 to 22. Files: `src/pdf/view.ts`, `src/epub/view.ts`, `src/main.ts
 
 **Done:** all tests and the build pass; numbers before and after recorded here, none worse; seen in the real app: fast
 scrolling, selection across pages, search, saving in both formats.
+**Notes:**
+- PDF: `mount` renders the visible pages at once; `loadDetails` asks for text, links and marks once they are drawn.
+  `texts` and `links` hold only the pages in `views`; pages a selection touches stay in `views`.
+- `Pdf` keeps its page sizes (`pages`; 500 pages take 4 ms, so they are still all read) and compares a changed file with
+  its bytes instead of hashing it.
+- EPUB: read from disk once. Rust holds the book (`open_book`, `book_entry`, `close_book`; `book_highlights` takes its id) and
+  unzips an entry when asked. The section on screen stays loaded while its tab is off screen.
+- `openPaths` puts tabs in without loading them; a file that fails when its tab is first used gives a toast and the tab goes.
+  So a broken file behind the first one keeps a tab until then.
+- Start: `load_ahead` loads the session's active PDF while the window is made. Its text is read too, as the first lookup of
+  a font not in the file takes 0.5 to 1.5 s once per run. The window is made with the stored theme and painted in its
+  background: before, a dark folium started white for about 40 ms on a light Windows.
+- Removed: `serde_json` and every foliate-js file but the four in use. No unused CSS or command was found. The paginator patch
+  is in `vendor/README.md`.
+- Minimized window: frames keep running (62 a second); opening, switching, waking and automatic sleep all work.
+- A middle tab of quick switches shows only if it was drawn before the next one was asked for (50 runs, 0 to 180 ms apart).
+- Measured with the slice 17 files; the three builds took turns under one rule (the new content is complete and alone on
+  screen). Medians:
+
+| | slice 17 baseline | slice 22 | slice 23 |
+|---|---|---|---|
+| start (14 runs) | 1466 ms | 1413 ms | 1238 ms |
+| open `large.pdf` (12) | 336 ms | 355 ms | 234 ms |
+| open `book.epub` (12) | 568 ms | 586 ms | 149 ms |
+| medium-1 to large (12) | 119 ms | 133 ms | 93 ms |
+| large to medium-1 (12) | 112 ms | 122 ms | 91 ms |
+| EPUB to medium-1 (12) | 110 ms | 112 ms | 85 ms |
+| medium-1 to EPUB (12) | 45 ms | 75 ms | 51 ms |
+| memory, `large.pdf` only (5) | 664 MB | 664 MB | 656 MB |
+| memory, five tabs loaded (5) | 936 MB | 1024 MB | 922 MB |
+
+  Within noise: medium-1 to EPUB against the baseline (45 and 51 here; 60 and 48 in an earlier 15 runs), memory against the
+  baseline, and start, whose runs spread from 0.8 to 2.8 s (an earlier 11 runs: 1403, 1129, 933). Slice 22 was slower than
+  the baseline under the same rule too, so not only its measurement was stricter.
+
 **User test:** start the app, open a big PDF and a big EPUB.

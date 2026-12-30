@@ -254,6 +254,7 @@ class View {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
         return new Promise(resolve => {
             this.#iframe.addEventListener('load', () => {
+                this.loaded = true
                 const doc = this.document
                 afterLoad?.(doc)
 
@@ -753,7 +754,8 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
+        // folium: a page still loading is laid out once it is there; doing it before makes its first layout slow
+        if (!this.#view?.loaded) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,

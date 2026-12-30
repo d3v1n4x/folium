@@ -207,10 +207,11 @@ async function show() {
   }
 }
 
+/** Resolves once the tab is loaded, or gone because it could not be. */
 function activate(i: number) {
   tabs.active = i;
-  void show();
   saveSoon();
+  return show();
 }
 
 /** Frees the tab's file and returns what is needed to reopen it. */
@@ -294,55 +295,42 @@ async function closeAllTabs() {
   saveSoon();
 }
 
-/** A tab that is not added yet, so a broken file never becomes one. */
-async function newTab(path: string, place: Place): Promise<Tab> {
-  const tab: Tab = { path, place };
-  await load(tab);
-  return tab;
-}
-
-/** Opens each file, asking about those already open, and shows the first. */
+/** Opens each file, asking about those already open. The first one that loads is shown; the others start asleep. */
 async function openPaths(paths: string[]) {
   while (modal()) await answered(); // a question or a note being written stays in front
   closeBox();
-  const added: Tab[] = [];
-  const chosen: Tab[] = [];
+  let first = true;
   for (const path of paths) {
     try {
-      const twin = openTab([...added, ...tabs.byRecency()], path);
+      let tab: Tab | undefined;
+      const twin = openTab(tabs.byRecency(), path);
       if (twin) {
         const answer = await ask(`${fileName(path)} is already open`, ["Use open tab", "New tab"], focusContent);
         if (answer === null) continue;
         // The tab may be gone: it could have been closing when its file was asked for.
-        if (answer === 0 && (added.includes(twin) || tabs.items.includes(twin))) {
-          chosen.push(twin);
-          continue;
-        }
+        if (answer === 0 && tabs.items.includes(twin)) tab = twin;
       }
-      const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
-      const tab = await newTab(path, place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 });
-      added.push(tab);
-      chosen.push(tab);
+      if (!tab) {
+        const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
+        tab = { path, place: place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 } };
+        tabs.insert(tab);
+      }
+      if (!first) continue;
+      await activate(tabs.items.indexOf(tab));
+      first = !tabs.items.includes(tab);
     } catch (error) {
       toast(String(error));
     }
   }
-  for (const tab of added) tabs.insert(tab);
-  const first = chosen.find((tab) => tabs.items.includes(tab));
-  if (first) activate(tabs.items.indexOf(first));
+  saveSoon();
 }
 
-async function reopenTab() {
+function reopenTab() {
   const closed = tabs.reopen();
   if (!closed) return;
-  try {
-    const tab = await newTab(closed.data.path, closed.data.place);
-    const index = Math.min(closed.index, tabs.items.length);
-    tabs.insert(tab, index);
-    activate(index);
-  } catch (error) {
-    toast(String(error));
-  }
+  const index = Math.min(closed.index, tabs.items.length);
+  tabs.insert(closed.data, index);
+  void activate(index);
 }
 
 async function openDialog() {
@@ -461,7 +449,7 @@ const actions: Record<Title, () => void> = {
   quit: () => void getCurrentWindow().close(),
   "close tab": () => void closeTab(),
   "close all tabs": () => void closeAllTabs(),
-  "reopen closed tab": () => void reopenTab(),
+  "reopen closed tab": reopenTab,
   "switch tab": switcher,
   help,
 };
@@ -516,7 +504,7 @@ async function restore() {
     for (const tab of session.tabs) tabs.insert(tab);
     tabs.active = session.active;
     setInvert(session.invert);
-    setTheme(session.theme);
+    theme = session.theme; // the window was made with it
     if (missing.length) toast(`Missing, not restored: ${missing.map(fileName).join(", ")}`);
   } catch (error) {
     toast(String(error));

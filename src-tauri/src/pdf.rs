@@ -30,8 +30,10 @@ pub struct Pdf {
     doc: PdfDocument,
     bytes: Vec<u8>,
     path: String,
-    /// Hash of the file as this document last read or wrote it.
-    disk: u64,
+    /// Hash of the file, once `bytes` is no longer what it holds because a save could not replace it.
+    disk: Option<u64>,
+    /// Width and height of every page, in points.
+    pub pages: Vec<[f32; 2]>,
     pub dirty: bool,
     /// Tabs that have it open.
     pub refs: u32,
@@ -96,6 +98,15 @@ fn load(bytes: &[u8]) -> Result<PdfDocument, mupdf::Error> {
     PdfDocument::try_from(doc)
 }
 
+fn page_sizes(doc: &PdfDocument) -> Result<Vec<[f32; 2]>, mupdf::Error> {
+    (0..doc.page_count()?)
+        .map(|i| {
+            let r = doc.load_page(i)?.bounds()?;
+            Ok([r.x1 - r.x0, r.y1 - r.y0])
+        })
+        .collect()
+}
+
 fn quad6(q: Quad, x: f32, y: f32) -> [f32; 6] {
     [q.ul.x - x, q.ul.y - y, q.ur.x - x, q.ur.y - y, q.ll.x - x, q.ll.y - y]
 }
@@ -135,8 +146,8 @@ impl Pdf {
         if doc.needs_password().map_err(|e| e.to_string())? {
             return Err("Password-protected PDF: not supported".into());
         }
-        let disk = hash(&bytes);
-        Ok(Pdf { doc, bytes, path: path.into(), disk, dirty: false, refs: 1 })
+        let pages = page_sizes(&doc).map_err(|e| e.to_string())?;
+        Ok(Pdf { doc, bytes, path: path.into(), disk: None, pages, dirty: false, refs: 0 })
     }
 
     /// Whether `path` names the same file; Windows file names ignore case.
@@ -225,7 +236,10 @@ impl Pdf {
         if !self.dirty {
             return Ok(());
         }
-        let checked = files::check_writable(&self.path, force, |current| hash(current) == self.disk)?;
+        let checked = files::check_writable(&self.path, force, |current| match self.disk {
+            Some(disk) => hash(current) == disk,
+            None => current == self.bytes,
+        })?;
         let (tmp, bytes) = files::write_beside(&self.path, |tmp| {
             let mut options = PdfWriteOptions::default();
             if self.doc.can_be_saved_incrementally() {
@@ -238,21 +252,14 @@ impl Pdf {
         // Saving changes the document's internal state, so continue from what was written.
         let doc = load(&bytes).map_err(|e| e.to_string())?;
         self.doc = doc;
-        self.bytes = bytes;
-        files::replace(&tmp, &self.path, checked)?;
-        self.disk = hash(&self.bytes);
+        let before = std::mem::replace(&mut self.bytes, bytes);
+        if let Err(e) = files::replace(&tmp, &self.path, checked) {
+            self.disk.get_or_insert_with(|| hash(&before));
+            return Err(e);
+        }
+        self.disk = None;
         self.dirty = false;
         Ok(())
-    }
-
-    /// Width and height of every page, in points.
-    pub fn page_sizes(&self) -> Result<Vec<[f32; 2]>, mupdf::Error> {
-        (0..self.doc.page_count()?)
-            .map(|i| {
-                let r = self.doc.load_page(i)?.bounds()?;
-                Ok([r.x1 - r.x0, r.y1 - r.y0])
-            })
-            .collect()
     }
 
     /// Renders a page to `[width: u32 LE][height: u32 LE][RGBA pixels]`.
@@ -374,7 +381,7 @@ mod tests {
 
     #[test]
     fn opens_and_sizes_pages() {
-        let sizes = Pdf::open(&fixture("sample-one-page.pdf")).unwrap().page_sizes().unwrap();
+        let sizes = Pdf::open(&fixture("sample-one-page.pdf")).unwrap().pages;
         assert_eq!(sizes.len(), 1);
         assert!(sizes.iter().all(|[w, h]| *w > 0.0 && *h > 0.0));
     }
@@ -382,7 +389,7 @@ mod tests {
     #[test]
     fn render_size_follows_scale() {
         let pdf = Pdf::open(&fixture("sample-vietnamese.pdf")).unwrap();
-        let [w, h] = pdf.page_sizes().unwrap()[0];
+        let [w, h] = pdf.pages[0];
         let data = pdf.render(0, 2.0).unwrap();
         let rw = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
         let rh = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
@@ -394,7 +401,7 @@ mod tests {
     #[test]
     fn extracts_vietnamese_text_with_quads() {
         let pdf = Pdf::open(&fixture("sample-vietnamese.pdf")).unwrap();
-        let [w, h] = pdf.page_sizes().unwrap()[0];
+        let [w, h] = pdf.pages[0];
         let lines = pdf.text(0).unwrap();
         assert!(lines.iter().any(|l| l.text.contains("Tiếng Việt có dấu")));
         for line in &lines {
@@ -516,6 +523,12 @@ mod tests {
         assert_eq!(pdf.marks(0).unwrap().len(), 1);
         assert!(!Path::new(&format!("{path}.folium-tmp")).exists());
         drop(lock);
+
+        // What is in memory now was never written: the file must still be told apart from a changed one.
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, [&original[..], b"\n% changed elsewhere\n"].concat()).unwrap();
+        assert_eq!(pdf.save(false).unwrap_err(), CHANGED);
+        fs::write(&path, original).unwrap();
 
         pdf.highlight(0, &[first_word(&pdf)], "").unwrap();
         pdf.save(false).unwrap();

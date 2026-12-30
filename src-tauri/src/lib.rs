@@ -15,9 +15,10 @@ use std::{
 };
 
 use db::{Db, Highlight, Place, Session};
+use epub::Book;
 use pdf::{Docs, Item, Line, Link, Listed, Mark, Pdf, PdfThread};
 use serde::Serialize;
-use tauri::{Emitter, Manager, State, WebviewWindowBuilder, WindowEvent, http};
+use tauri::{Emitter, Manager, State, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, http};
 
 #[derive(Serialize)]
 struct Opened {
@@ -40,23 +41,48 @@ async fn on_pdf_thread<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
+/// Numbers for open documents and books.
+fn next_id() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The document of a file, loaded unless it is already.
+fn load_pdf<'a>(docs: &'a mut Docs, path: &str) -> Result<(u32, &'a mut Pdf), String> {
+    // Tabs on the same file share one document, and with it the unsaved changes.
+    let id = match docs.iter().find(|(_, pdf)| pdf.is_at(path)) {
+        Some((&id, _)) => id,
+        None => {
+            let pdf = Pdf::open(path)?;
+            let id = next_id();
+            docs.insert(id, pdf);
+            id
+        }
+    };
+    Ok((id, docs.get_mut(&id).ok_or("closed")?))
+}
+
 #[tauri::command]
 async fn open_pdf(pdfs: State<'_, PdfThread>, path: String) -> Result<Opened, String> {
-    static NEXT_ID: AtomicU32 = AtomicU32::new(1);
     on_pdf_thread(&pdfs, move |docs| {
-        // Tabs on the same file share one document, and with it the unsaved changes.
-        if let Some((&id, pdf)) = docs.iter_mut().find(|(_, pdf)| pdf.is_at(&path)) {
-            let pages = pdf.page_sizes().map_err(|e| e.to_string())?;
-            pdf.refs += 1;
-            return Ok(Opened { id, pages });
-        }
-        let pdf = Pdf::open(&path)?;
-        let pages = pdf.page_sizes().map_err(|e| e.to_string())?;
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        docs.insert(id, pdf);
-        Ok(Opened { id, pages })
+        let (id, pdf) = load_pdf(docs, &path)?;
+        pdf.refs += 1;
+        Ok(Opened { id, pages: pdf.pages.clone() })
     })
     .await
+}
+
+/// Loads the PDF the session comes back with while the window is still being made; `open_pdf` then finds it.
+fn load_ahead(pdfs: &PdfThread, session: &Session) {
+    let Some(tab) = session.tabs.get(session.active).cloned() else { return };
+    if tab.path.to_lowercase().ends_with(".pdf") {
+        pdfs.run(move |docs| {
+            if let Ok((_, pdf)) = load_pdf(docs, &tab.path) {
+                // Finding the first font that is not in the file takes about half a second.
+                let _ = pdf.text(tab.place.page as i32);
+            }
+        });
+    }
 }
 
 #[tauri::command]
@@ -106,21 +132,66 @@ async fn save_epub(path: String, hash: String, force: bool, files: BTreeMap<Stri
         .map_err(|e| e.to_string())?
 }
 
+type Books = Mutex<HashMap<u32, Book>>;
+
 #[derive(Serialize)]
-struct Book {
+struct OpenedBook {
+    id: u32,
+    entries: Vec<(String, u64)>,
+}
+
+/// Runs `job` on an open book, off the main thread.
+async fn on_book<T: Send + 'static>(
+    books: &Books,
+    id: u32,
+    job: impl FnOnce(Book) -> T + Send + 'static,
+) -> Result<T, String> {
+    let book = books.lock().map_err(|e| e.to_string())?.get(&id).cloned().ok_or("closed")?;
+    tauri::async_runtime::spawn_blocking(move || job(book)).await.map_err(|e| e.to_string())
+}
+
+/// Reads a book into memory; the frontend then asks for its entries by their number.
+#[tauri::command]
+async fn open_book(books: State<'_, Books>, path: String) -> Result<OpenedBook, String> {
+    let (book, entries) = tauri::async_runtime::spawn_blocking(move || {
+        let mut book = Book::open(&path)?;
+        let entries = book.entries()?;
+        Ok::<_, String>((book, entries))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let id = next_id();
+    books.lock().map_err(|e| e.to_string())?.insert(id, book);
+    Ok(OpenedBook { id, entries })
+}
+
+#[tauri::command]
+async fn book_entry(books: State<'_, Books>, id: u32, index: usize) -> Result<tauri::ipc::Response, String> {
+    on_book(&books, id, move |mut book| book.read(index)).await?.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+fn close_book(books: State<Books>, id: u32) -> Result<(), String> {
+    books.lock().map_err(|e| e.to_string())?.remove(&id);
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct Marked {
     hash: String,
     highlights: Vec<Highlight>,
 }
 
 #[tauri::command]
-async fn book_highlights(db: State<'_, Mutex<Db>>, path: String) -> Result<Book, String> {
-    let file = path.clone();
-    let hash = tauri::async_runtime::spawn_blocking(move || std::fs::read(file).map(|b| db::content_hash(&b)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+async fn book_highlights(
+    db: State<'_, Mutex<Db>>,
+    books: State<'_, Books>,
+    id: u32,
+    path: String,
+) -> Result<Marked, String> {
+    let hash = on_book(&books, id, |book| db::content_hash(book.bytes())).await?;
     let highlights = with_db(&db, |db| db.highlights(&hash, &path))?;
-    Ok(Book { hash, highlights })
+    Ok(Marked { hash, highlights })
 }
 
 #[tauri::command]
@@ -206,16 +277,6 @@ fn remember_place(db: State<Mutex<Db>>, path: String, place: Place) -> Result<()
     with_db(&db, |db| db.remember(&path, &place))
 }
 
-/// The bytes of a book the frontend reads itself (EPUB).
-#[tauri::command]
-async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map(tauri::ipc::Response::new)
-        .map_err(|e| e.to_string())
-}
-
 /// `%APPDATA%\folium`; debug builds can be pointed elsewhere so tests leave the real session alone.
 fn data_dir(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
     if cfg!(debug_assertions)
@@ -271,6 +332,12 @@ fn reply(status: u16, body: Vec<u8>) -> http::Response<Vec<u8>> {
         .expect("static headers are valid")
 }
 
+/// What shows until the page has drawn, or while a resize runs ahead of it: `--bg` of the stylesheet.
+fn paint_background(window: &WebviewWindow, theme: Theme) {
+    let level = if theme == Theme::Dark { 0 } else { 255 };
+    let _ = window.set_background_color(Some((level, level, level).into()));
+}
+
 pub fn run() {
     let pdfs = PdfThread::spawn();
     let renderer = pdfs.clone();
@@ -292,6 +359,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(pdfs)
         .manage(pending)
+        .manage(Books::default())
         .register_asynchronous_uri_scheme_protocol("page", move |_ctx, request, responder| {
             let Some((id, page, scale)) = request.uri().query().and_then(parse_query) else {
                 return responder.respond(reply(400, Vec::new()));
@@ -320,7 +388,9 @@ pub fn run() {
             file_place,
             remember_place,
             open_link,
-            read_file,
+            open_book,
+            book_entry,
+            close_book,
             highlight_list,
             highlight_texts,
             pdf_outline,
@@ -335,6 +405,8 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db = Db::open(&dir.join("folium.db"))?;
             let saved = db.frame().unwrap_or_default();
+            let session = db.load().unwrap_or_default();
+            load_ahead(&app.state::<PdfThread>(), &session);
             app.manage(Mutex::new(db));
             // The window is created here because only the builder can turn the browser shortcuts off.
             let config = app.config().app.windows[0].clone();
@@ -342,11 +414,20 @@ pub fn run() {
             let main = WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .browser_accelerator_keys(false)
                 .visible(false)
+                .theme(match session.theme {
+                    1 => Some(Theme::Dark),
+                    2 => Some(Theme::Light),
+                    _ => None,
+                })
                 .build()?;
+            paint_background(&main, main.theme()?);
             window::show(&main, saved)?;
             let closed = main.clone();
             // Every way of closing asks first, so this comes before the window is gone.
             main.on_window_event(move |event| {
+                if let WindowEvent::ThemeChanged(theme) = event {
+                    paint_background(&closed, *theme);
+                }
                 if matches!(event, WindowEvent::CloseRequested { .. })
                     && let Some(frame) = window::frame(&closed)
                     && let Err(e) = with_db(&closed.state::<Mutex<Db>>(), |db| db.save_frame(&frame))

@@ -40,6 +40,8 @@ interface PageView {
   /** A box over each search match. */
   found: HTMLDivElement;
   rendered: string;
+  /** Its text, links and highlights were asked for. */
+  asked: boolean;
 }
 
 /** Pages kept rendered above and below the visible ones. */
@@ -74,6 +76,7 @@ export class PdfView implements Viewer {
   private readonly number = document.createElement("input");
   private typing = false;
   private readonly views = new Map<number, PageView>();
+  /** Of the pages in `views`, and after `unmount` of the last ones there. */
   private readonly texts = new Map<number, Line[]>();
   private readonly links = new Map<number, Link[]>();
   history = new History<Spot>();
@@ -161,6 +164,9 @@ export class PdfView implements Viewer {
     this.spot = { page: place.page, part: place.part };
     parent.append(this.layer);
     this.relayout();
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.update(); // no frame is waited for
     this.resize.observe(this.el);
     this.mounted = new AbortController();
     for (const type of ["keydown", "keyup"] as const) {
@@ -188,8 +194,7 @@ export class PdfView implements Viewer {
     this.layer.remove();
     showAddress();
     hidePreview();
-    this.content.replaceChildren();
-    this.views.clear();
+    for (const [n, view] of this.views) this.drop(n, view);
     this.layout = undefined;
     this.width = 0;
   }
@@ -702,12 +707,18 @@ export class PdfView implements Viewer {
     const range = selection && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     for (const [n, view] of this.views) {
       if (keep.has(n) || range?.intersectsNode(view.el)) continue;
-      view.el.remove();
-      this.views.delete(n);
+      this.drop(n, view);
     }
     for (const n of order) if (!this.views.has(n)) this.add(n);
+    for (const pages of [this.texts, this.links]) for (const n of pages.keys()) if (!this.views.has(n)) pages.delete(n);
+    void this.render(); // before the text layers: the page is on its way while they are built
     for (const [n, view] of this.views) if (!view.layer && this.texts.has(n)) this.addText(n, view);
-    void this.render();
+  }
+
+  private drop(n: number, view: PageView) {
+    view.el.remove();
+    view.canvas.width = 0; // frees the bitmap now, not when the garbage is collected
+    this.views.delete(n);
   }
 
   private add(n: number) {
@@ -724,18 +735,26 @@ export class PdfView implements Viewer {
     found.className = "found";
     turn.append(canvas, outline, found);
     el.append(turn);
-    const view: PageView = { el, turn, canvas, layer: null, outline, found, rendered: "" };
+    const view: PageView = { el, turn, canvas, layer: null, outline, found, rendered: "", asked: false };
     // Keep DOM order equal to page order, so a selection across pages reads correctly.
     let next: number | undefined;
     for (const other of this.views.keys()) if (other > n && (next === undefined || other < next)) next = other;
     this.content.insertBefore(el, next === undefined ? null : this.views.get(next)!.el);
     this.views.set(n, view);
     this.position(n, view);
-    void this.loadText(n);
-    void this.loadLinks(n);
     this.drawFound(n);
-    if (this.shared.marks.has(n)) this.drawMarks(n);
-    else void this.loadMarks(n);
+    this.drawMarks(n);
+  }
+
+  /** Asks for the text, links and highlights of the pages, once those on screen are drawn. */
+  private loadDetails() {
+    for (const [n, view] of this.views) {
+      if (view.asked) continue;
+      view.asked = true;
+      void this.loadText(n);
+      void this.loadLinks(n);
+      if (!this.shared.marks.has(n)) void this.loadMarks(n);
+    }
   }
 
   private position(n: number, view: PageView) {
@@ -759,7 +778,10 @@ export class PdfView implements Viewer {
     const [first, last] = visible(this.layout.boxes, this.el.scrollTop, this.el.clientHeight);
     let done = first;
     while (done <= last && ready(done)) done++;
-    if (done > last) this.drawn();
+    if (done > last) {
+      this.drawn();
+      this.loadDetails();
+    }
     const n = this.wanted().find((n) => this.views.has(n) && !ready(n));
     if (n === undefined) return;
     this.busy = true;
@@ -789,7 +811,8 @@ export class PdfView implements Viewer {
   private async loadLinks(n: number) {
     if (this.links.has(n)) return;
     try {
-      this.links.set(n, await invoke<Link[]>("page_links", { id: this.doc.id, page: n }));
+      const links = await invoke<Link[]>("page_links", { id: this.doc.id, page: n });
+      if (this.views.has(n)) this.links.set(n, links);
     } catch (error) {
       if (!this.closed) this.onError(`Page ${n + 1}: ${error}`);
     }
@@ -798,7 +821,9 @@ export class PdfView implements Viewer {
   private async loadText(n: number) {
     if (!this.texts.has(n)) {
       try {
-        this.texts.set(n, await invoke<Line[]>("page_text", { id: this.doc.id, page: n }));
+        const text = await invoke<Line[]>("page_text", { id: this.doc.id, page: n });
+        if (!this.views.has(n)) return;
+        this.texts.set(n, text);
       } catch (error) {
         if (!this.closed) this.onError(`Page ${n + 1}: ${error}`);
         return;

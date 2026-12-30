@@ -1,6 +1,5 @@
 //! Where the window was when it was closed, and putting it back there.
 
-use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
@@ -12,7 +11,7 @@ use windows_sys::Win32::{
 };
 
 /// The window's outer rectangle in physical screen pixels. While `maximized` it is the one to restore down to.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Frame {
     pub x: i32,
     pub y: i32,

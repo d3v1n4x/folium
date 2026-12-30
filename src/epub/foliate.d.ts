@@ -8,6 +8,9 @@ declare module "*foliate-js/epub.js" {
     cfi: string;
     resolveHref(href: string): string;
     createDocument(): Promise<Document>;
+    /** The address of its page, for a frame. */
+    load(): Promise<string | null>;
+    unload(): void;
   }
   export interface TocItem { label: string; href?: string; subitems?: TocItem[] | null }
   export class EPUB {
@@ -35,19 +38,4 @@ declare module "*foliate-js/overlayer.js" {
     remove(key: number | string): void;
     hitTest(point: { x: number; y: number }): [(number | string)?, Range?];
   }
-}
-declare module "*foliate-js/vendor/zip.js" {
-  interface Entry {
-    filename: string;
-    uncompressedSize: number;
-    getData<T>(writer: object): Promise<T>;
-  }
-  export function configure(options: object): void;
-  export class ZipReader {
-    constructor(reader: object);
-    getEntries(): Promise<Entry[]>;
-  }
-  export class BlobReader { constructor(blob: Blob) }
-  export class TextWriter {}
-  export class BlobWriter { constructor(type?: string) }
 }

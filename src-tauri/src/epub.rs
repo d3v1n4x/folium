@@ -1,14 +1,60 @@
-//! Writes changed entries into an EPUB; every other entry is copied as it is.
+//! Reads the entries of an EPUB, and writes changed ones into it; every other entry is copied as it is.
 
 use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Read, Write},
+    sync::Arc,
 };
 
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{db::content_hash, files};
+
+#[derive(Clone)]
+struct Bytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// A book held in memory as it was when opened. Its copies share the bytes.
+#[derive(Clone)]
+pub struct Book {
+    bytes: Bytes,
+    zip: ZipArchive<Cursor<Bytes>>,
+}
+
+impl Book {
+    pub fn open(path: &str) -> Result<Book, String> {
+        let bytes = Bytes(Arc::new(fs::read(path).map_err(|e| e.to_string())?));
+        let zip = ZipArchive::new(Cursor::new(bytes.clone())).map_err(|e| e.to_string())?;
+        Ok(Book { bytes, zip })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
+
+    /// Name and unpacked size of every entry.
+    pub fn entries(&mut self) -> Result<Vec<(String, u64)>, String> {
+        (0..self.zip.len())
+            .map(|i| {
+                let entry = self.zip.by_index_raw(i).map_err(|e| e.to_string())?;
+                Ok((entry.name().map(|name| name.into_owned()).unwrap_or_default(), entry.size()))
+            })
+            .collect()
+    }
+
+    pub fn read(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        let mut data = Vec::new();
+        let mut entry = self.zip.by_index(index).map_err(|e| e.to_string())?;
+        entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        Ok(data)
+    }
+}
 
 fn rewrite(original: &[u8], mut changed: BTreeMap<String, String>, to: &str) -> zip::result::ZipResult<()> {
     let mut zip = ZipArchive::new(Cursor::new(original))?;
@@ -67,6 +113,26 @@ mod tests {
                 (entry.name().unwrap().into_owned(), entry.compression(), data)
             })
             .collect()
+    }
+
+    #[test]
+    fn an_open_book_stays_as_it_was() {
+        let path = std::env::temp_dir().join("folium-open-book.epub");
+        let path = path.to_str().unwrap();
+        fs::write(path, fs::read(format!("{}/../fixtures/sample.epub", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        let expected = entries(path);
+        let mut book = Book::open(path).unwrap();
+        save(path, &content_hash(book.bytes()), false, BTreeMap::from([(expected[1].0.clone(), "x".into())])).unwrap();
+        let names = book.entries().unwrap();
+        assert_eq!(names.len(), expected.len());
+        for (i, (name, _, data)) in expected.iter().enumerate() {
+            assert_eq!(names[i], (name.clone(), data.len() as u64));
+            assert_eq!(&book.read(i).unwrap(), data);
+        }
+        assert!(book.read(names.len()).is_err());
+        fs::write(path, "not a book").unwrap();
+        assert!(Book::open(path).is_err());
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
