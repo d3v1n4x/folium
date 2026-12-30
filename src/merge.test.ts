@@ -264,7 +264,29 @@ describe("bookmarks", () => {
     expect(show(next.resolve(["incoming"]))).toBe("a=N b(c=X e) d");
   });
 
-  it("holds for any trees", () => {
+  it.each([
+    ["a b(d(e) c) f g(h) n", "a b f g(h)", "g(h) n a b(d(e) c) f=T"],
+    ["a b(c d(e)) f g(h)", "a b(c d(g(h) e)) f", "f g(h(n(m))) a b(c d(e))"],
+    ["a f b(c d(e)) g(h)", "a=T m(n) g(h f)", "b(c d(e)) g(h) a f"],
+    ["a(g(h)) f", "a g=T(h) f", "f a g(h)"],
+    ["a b(e) h", "a b e h", "h a b e"],
+    ["c e f h", "c h e f", "f h c e"],
+    ["a f e g", "a g(f)", "e g a f"],
+  ])("has no conflict on an entry that is where it was, or where both put it: %j, %j and %j", (base, mine, saved) => {
+    expect(merge(base, mine, saved).sides).toEqual([]);
+  });
+
+  it.each([
+    ["a d b c", "a c d", "c b a", ["D", "B"]],
+    ["c a d b", "d c a", "b a c(d)", ["D", "B"]],
+    ["d(c) a e b", "e d", "b(e) a d", ["A", "E", "B\nE"]],
+  ])("keeps every conflict of %j, %j and %j through a second merge", (base, mine, saved, about) => {
+    const { merged } = merge(base, mine, saved);
+    expect(merged.conflicts.map(({ local, incoming, caption }) => caption ?? local ?? incoming)).toEqual(about);
+  });
+
+  // The same trees in every run. It only computes, so the time limit must not depend on how busy the computer is.
+  it("holds for any trees", { timeout: 60_000 }, () => {
     let seed = 1;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const flat = (entries: Entry[]): Entry[] => entries.flatMap((entry) => [entry, ...flat(entry.children)]);
