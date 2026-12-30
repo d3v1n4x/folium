@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Tabs, openTab, tabNames } from "./tabs";
+import { Tabs, heldByAnother, openTab, tabNames, unused } from "./tabs";
 
 it("numbers tabs with equal file names", () => {
   expect(tabNames(["C:\\a\\x.pdf", "C:\\y.pdf", "D:\\b\\X.pdf"])).toEqual(["x.pdf (1)", "y.pdf", "X.pdf (2)"]);
@@ -19,6 +19,31 @@ it("finds the most recently used tab on a file, whatever the case of the path", 
   expect(find("C:\\a.pdf")).toBeUndefined();
   tabs.remove(2);
   expect(find("C:\\sách\\a.pdf")).toBe(first);
+});
+
+describe("sleep", () => {
+  const view = {};
+
+  it("takes the loaded tabs that left the screen long enough ago", () => {
+    const [current, old, recent, asleep] = [
+      { path: "a.pdf", view, left: 0 },
+      { path: "b.pdf", view, left: 100 },
+      { path: "c.pdf", view, left: 101 },
+      { path: "d.pdf", left: 0 },
+    ];
+    const all = [current, old, recent, asleep];
+    expect(unused(all, current, 99)).toEqual([]);
+    expect(unused(all, current, 100)).toEqual([old]);
+    expect(unused(all, current, 500)).toEqual([old, recent]);
+    expect(unused(all, recent, 500)).toEqual([current, old]);
+  });
+
+  it("leaves the unsaved changes to another loaded tab on the file only", () => {
+    const tab = { path: "C:\\a.pdf", view };
+    expect(heldByAnother([tab], tab)).toBe(false);
+    expect(heldByAnother([tab, { path: "C:\\a.pdf" }, { path: "C:\\b.pdf", view }], tab)).toBe(false);
+    expect(heldByAnother([tab, { path: "c:\\A.PDF", view }], tab)).toBe(true);
+  });
 });
 
 describe("Tabs", () => {

@@ -22,6 +22,8 @@ interface Match { page: number; quads: Quad[] }
 interface Shared {
   refs: number;
   dirty: boolean;
+  /** Counts the changes, to tell whether one was made during a save. */
+  edits: number;
   marks: Map<number, Mark[]>;
   /** Counts the changes to each page, so that its bitmap is drawn again. */
   versions: Map<number, number>;
@@ -64,6 +66,7 @@ export class PdfView implements Viewer {
   private readonly shared: Shared;
   private selected?: { page: number; id: number };
   readonly el = document.createElement("div");
+  readonly layer = document.createElement("div");
   private readonly content = document.createElement("div");
   /** "current / total", over the bottom right corner. */
   private readonly counter = document.createElement("div");
@@ -73,7 +76,7 @@ export class PdfView implements Viewer {
   private readonly views = new Map<number, PageView>();
   private readonly texts = new Map<number, Line[]>();
   private readonly links = new Map<number, Link[]>();
-  private readonly history = new History<Spot>();
+  history = new History<Spot>();
   private layout?: Layout;
   private width = 0;
   private zoom = 1;
@@ -85,6 +88,8 @@ export class PdfView implements Viewer {
   private busy = false;
   private closed = false;
   private frame = 0;
+  /** Reports that what is visible is drawn. */
+  private drawn = () => {};
   /** The last mouse event over the view, to update the cursor when Ctrl goes down or up. */
   private pointer?: MouseEvent;
   /** The last press moved the page, so the click that follows it does nothing. */
@@ -96,7 +101,7 @@ export class PdfView implements Viewer {
   private readonly resize = new ResizeObserver(() => this.relayout());
 
   private constructor(private readonly doc: Opened, private readonly onError: (message: string) => void) {
-    this.shared = docs.get(doc.id) ?? { refs: 0, dirty: false, marks: new Map(), versions: new Map() };
+    this.shared = docs.get(doc.id) ?? { refs: 0, dirty: false, edits: 0, marks: new Map(), versions: new Map() };
     this.shared.refs++;
     docs.set(doc.id, this.shared);
     this.el.className = "scroll";
@@ -108,6 +113,8 @@ export class PdfView implements Viewer {
     this.counter.append(this.number, ` / ${this.pageCount}`);
     this.listenToNumber();
     this.el.append(this.content);
+    this.layer.className = "view";
+    this.layer.append(this.el, this.counter);
     this.el.addEventListener("scroll", () => {
       if (this.layout) this.track();
       showAddress(); // the link may have moved away from the pointer
@@ -152,7 +159,7 @@ export class PdfView implements Viewer {
     this.rotation = place.rotation;
     this.x = place.x;
     this.spot = { page: place.page, part: place.part };
-    parent.append(this.el, this.counter);
+    parent.append(this.layer);
     this.relayout();
     this.resize.observe(this.el);
     this.mounted = new AbortController();
@@ -166,6 +173,7 @@ export class PdfView implements Viewer {
       if (this.typing && e.target !== this.number) this.el.focus();
     }, { capture: true, signal: this.mounted.signal });
     this.el.focus();
+    return new Promise<void>((resolve) => (this.drawn = resolve));
   }
 
   /** Takes the view off screen and frees its bitmaps; the document stays open. */
@@ -177,8 +185,7 @@ export class PdfView implements Viewer {
     this.mounted.abort();
     this.typing = false;
     this.pointer = undefined;
-    this.el.remove();
-    this.counter.remove();
+    this.layer.remove();
     showAddress();
     hidePreview();
     this.content.replaceChildren();
@@ -188,6 +195,7 @@ export class PdfView implements Viewer {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
     this.unmount();
     if (--this.shared.refs === 0) docs.delete(this.doc.id);
@@ -201,9 +209,11 @@ export class PdfView implements Viewer {
   /** Writes the unsaved changes; rejects with "changed" when another program wrote the file and `force` is off. */
   async save(force: boolean) {
     if (!this.shared.dirty) return;
+    const { edits } = this.shared;
     try {
       await invoke("save_pdf", { id: this.doc.id, force });
-      this.shared.dirty = false;
+      // A change made meanwhile may have come too late for it.
+      if (this.shared.edits === edits) this.shared.dirty = false;
       PdfView.onDirty();
     } finally {
       // Saving reloads the document, even when the file could not be replaced.
@@ -277,9 +287,8 @@ export class PdfView implements Viewer {
   }
 
   async setOutline(tree: Entry[]) {
+    this.edited();
     await invoke("set_outline", { id: this.doc.id, items: tree });
-    this.shared.dirty = true;
-    PdfView.onDirty();
   }
 
   async newEntry(): Promise<Entry> {
@@ -382,16 +391,22 @@ export class PdfView implements Viewer {
     void this.change(page, "delete_highlight", { mark: id });
   }
 
+  /** Called before a change is sent, so that nothing takes the file for saved while it is under way. */
+  private edited() {
+    this.shared.dirty = true;
+    this.shared.edits++;
+    PdfView.onDirty();
+  }
+
   private async change(page: number, command: string, args: Record<string, unknown>) {
+    this.edited();
     try {
       await invoke(command, { id: this.doc.id, page, ...args });
     } catch (error) {
       return this.onError(String(error));
     }
-    this.shared.dirty = true;
     this.shared.versions.set(page, (this.shared.versions.get(page) ?? 0) + 1);
     await this.loadMarks(page);
-    PdfView.onDirty();
     this.schedule();
   }
 
@@ -740,7 +755,12 @@ export class PdfView implements Viewer {
     if (this.busy || this.closed || !this.layout) return;
     const scaleOf = (n: number) => (this.layout!.scales[n] * devicePixelRatio).toFixed(4);
     const keyOf = (n: number) => `${scaleOf(n)}/${this.shared.versions.get(n) ?? 0}`;
-    const n = this.wanted().find((n) => this.views.has(n) && this.views.get(n)!.rendered !== keyOf(n));
+    const ready = (n: number) => this.views.get(n)?.rendered === keyOf(n);
+    const [first, last] = visible(this.layout.boxes, this.el.scrollTop, this.el.clientHeight);
+    let done = first;
+    while (done <= last && ready(done)) done++;
+    if (done > last) this.drawn();
+    const n = this.wanted().find((n) => this.views.has(n) && !ready(n));
     if (n === undefined) return;
     this.busy = true;
     const scale = scaleOf(n);

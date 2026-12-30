@@ -11,6 +11,10 @@
 }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); user-select: none; }
 
+/* Views lie over each other while a tab switch waits for the new one to be drawn; the old one, inert, stays on top. */
+.view, .epub { position: absolute; inset: 0; z-index: 0; }
+.view { background: var(--bg); }
+.view[inert], .epub[inert] { z-index: 1; }
 .scroll { height: 100%; overflow: auto; outline: none; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dim) var(--bg); cursor: grab; }
 .pages { position: relative; margin: 0 auto; }
 .page { position: absolute; left: 0; right: 0; margin: 0 auto; background: #fff; }
@@ -38,7 +42,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .inverted .found .current { background: #a50; }
 
 /* Books keep their own colours, on white like a PDF page, whatever the app's theme. */
-.epub { height: 100%; outline: none; background: #fff; color-scheme: light; --mark: #3c3; --mark-edge: #070; --match: #fd0; --match-current: #f70; }
+.epub { outline: none; background: #fff; color-scheme: light; --mark: #3c3; --mark-edge: #070; --match: #fd0; --match-current: #f70; }
 /* Inverted along with the page, magenta comes out as terminal green. */
 .inverted .epub { filter: invert(1); --mark: #f0f; --mark-edge: #f8f; --match: #04f; --match-current: #08f; }
 

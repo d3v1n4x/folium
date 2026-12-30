@@ -13,12 +13,19 @@ import {
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
-import { Tabs, openTab, samePath, tabNames } from "./tabs";
+import { Tabs, heldByAnother, openTab, samePath, tabNames, unused } from "./tabs";
 import { toast } from "./toast";
 import type { Place, Viewer } from "./viewer";
 
 interface Saved { path: string; place: Place }
-interface Tab extends Saved { view?: Viewer; loading?: Promise<Viewer> }
+/** Without `loading` and `view` the tab is asleep. */
+interface Tab extends Saved {
+  loading?: Promise<Viewer>;
+  view?: Viewer;
+  history?: Viewer["history"];
+  /** When its view was last on screen, or loaded. */
+  left?: number;
+}
 interface Session { tabs: Saved[]; active: number; invert: boolean; theme: number }
 
 /** Indexes are what the session stores. */
@@ -30,12 +37,16 @@ let invert = false;
 let theme = 0;
 /** Nothing is saved before the stored session has been read. */
 let restored = false;
+/** The view of the active tab, from when it starts drawing. */
 let shown: Viewer | null = null;
+/** The view before it, on screen until the active tab is drawn. */
+let leaving: Viewer | null = null;
 let stopRain: (() => void) | null = null;
 let minimized = false;
 let saveTimer = 0;
 
-const placeOf = (tab: Tab) => tab.view?.place() ?? tab.place;
+/** A view knows its place only from when it is on screen. */
+const placeOf = (tab: Tab) => (tab.view && tab.view === shown ? shown.place() : tab.place);
 const saved = (tab: Tab): Saved => ({ path: tab.path, place: placeOf(tab) });
 const fileName = (path: string) => path.split(/[\\/]/).pop()!;
 const isEpub = (path: string) => /\.epub$/i.test(path);
@@ -53,45 +64,55 @@ function updateTitle() {
 PdfView.onDirty = EpubView.onDirty = updateTitle;
 
 /** Saves the file of a view; false when its changes are still only in memory. */
-async function saveFile(view: Viewer, name: string, force = false): Promise<boolean> {
+async function saveFile(view: Viewer, path: string, force = false): Promise<boolean> {
   try {
     await view.save(force);
+    refused.delete(path.toLowerCase());
     return true;
   } catch (error) {
     if (String(error) !== "changed") {
       toast(String(error));
       return false;
     }
-    const answer = await ask(`${name} was changed by another program`, ["Overwrite", "Cancel"], focusContent);
-    return answer === 0 && saveFile(view, name, true);
+    const question = `${fileName(path)} was changed by another program`;
+    const answer = await ask(question, ["Overwrite", "Cancel"], focusContent);
+    return answer === 0 && saveFile(view, path, true);
   }
 }
 
 function saveCurrent() {
   const tab = tabs.current;
   const view = tab?.view;
-  if (view) void saveFile(view, fileName(tab.path));
+  if (view) void saveFile(view, tab.path);
 }
 
 /** Asks what to do with unsaved changes; false to leave everything open. */
 async function settle(tab: Tab): Promise<boolean> {
+  if (tab.view?.dirty) await autosave; // it may be this file that is being saved
   const view = tab.view;
   if (!view?.dirty) return true;
-  const name = fileName(tab.path);
-  const answer = await ask(`Save changes to ${name}?`, ["Save", "Discard"], focusContent);
-  if (answer === 0) return saveFile(view, name);
+  const answer = await ask(`Save changes to ${fileName(tab.path)}?`, ["Save", "Discard"], focusContent);
+  if (answer === 0) return saveFile(view, tab.path);
   return answer === 1;
 }
 
+/** Above 0 while `settleAll` runs: what was discarded must not be saved by a tab going to sleep. */
+let settling = 0;
+
 /** Settles each unsaved file once. */
 async function settleAll() {
-  const seen: Tab[] = [];
-  for (const tab of tabs.items.filter((t) => t.view?.dirty)) {
-    if (seen.some((t) => samePath(t.path, tab.path))) continue;
-    seen.push(tab);
-    if (!(await settle(tab))) return false;
+  settling++;
+  try {
+    const seen: Tab[] = [];
+    for (const tab of tabs.items.filter((t) => t.view?.dirty)) {
+      if (seen.some((t) => samePath(t.path, tab.path))) continue;
+      seen.push(tab);
+      if (!(await settle(tab))) return false;
+    }
+    return true;
+  } finally {
+    settling--;
   }
-  return true;
 }
 
 function save() {
@@ -116,59 +137,137 @@ function updateRain() {
   }
 }
 
-/** Puts the active tab on screen, or the rain when nothing is open. */
+/** Loads the file of a tab, unless it is loaded already. */
+async function load(tab: Tab) {
+  const loading = (tab.loading ??= openView(tab.path));
+  const view = await loading;
+  if (tab.loading !== loading) return view.close(); // the tab was closed meanwhile
+  if (tab.view) return;
+  tab.view = view;
+  tab.left = performance.now();
+  if (tab.history) view.history = tab.history;
+}
+
+/** Takes the view of the active tab away, but leaves the last one that was drawn on screen, out of reach. */
+function leave() {
+  const tab = tabs.items.find((t) => t.view && t.view === shown);
+  if (tab) {
+    tab.place = placeOf(tab);
+    tab.left = performance.now();
+  }
+  if (leaving) shown?.unmount();
+  else if (shown) {
+    leaving = shown;
+    leaving.layer.inert = true;
+  }
+  shown = null;
+}
+
+function removeLeaving() {
+  if (!leaving) return;
+  leaving.unmount();
+  leaving.layer.inert = false;
+  leaving = null;
+}
+
+/** Puts the active tab on screen as soon as it is drawn, or the rain when nothing is open. */
 async function show() {
   const tab = tabs.current;
   if (tab) tabs.use(tab);
-  if (shown && shown !== tab?.view) {
-    shown.unmount();
-    shown = null;
-  }
+  if (shown && shown !== tab?.view) leave();
   updateTitle();
   updateRain();
-  if (!tab) return;
+  if (!tab) return removeLeaving();
+  if (leaving && leaving === tab.view) {
+    shown = leaving;
+    leaving = null;
+    shown.layer.inert = false;
+    return shown.el.focus();
+  }
   try {
-    tab.loading ??= openView(tab.path);
-    const view = await tab.loading;
-    if (!tabs.items.includes(tab)) return view.close();
-    tab.view = view;
-    if (tabs.current !== tab || shown === view) return;
+    await load(tab);
+    const { view } = tab;
+    if (!view || tabs.current !== tab || shown === view) return;
     view.onMove = saveSoon;
     shown = view;
-    view.mount(document.body, tab.place);
+    void view.mount(document.body, tab.place).then(() => {
+      if (shown === view) removeLeaving();
+    });
   } catch (error) {
-    toast(String(error));
     const i = tabs.items.indexOf(tab);
     if (i < 0) return;
-    park();
+    toast(String(error));
+    const before = tabs.items.find((t) => t.view && t.view === leaving);
+    const active = tabs.current === tab;
+    discard(tab);
     tabs.remove(i);
+    if (active && before) tabs.active = tabs.items.indexOf(before);
     void show();
     saveSoon();
   }
 }
 
-/** Keeps the place of a view that is leaving the screen. */
-function park() {
-  const tab = tabs.current;
-  if (tab) tab.place = placeOf(tab);
-}
-
 function activate(i: number) {
-  park();
   tabs.active = i;
   void show();
   saveSoon();
 }
 
-/** Frees the tab's view and returns what is needed to reopen it. */
+/** Frees the tab's file and returns what is needed to reopen it. */
 function discard(tab: Tab): Saved {
   const last = saved(tab);
   void invoke("remember_place", { ...last });
   tab.view?.close();
   if (shown === tab.view) shown = null;
-  tab.view = undefined;
+  if (leaving === tab.view) leaving = null;
+  tab.history = tab.view?.history ?? tab.history;
+  tab.view = tab.loading = undefined;
   tab.place = last.place;
+  if (!heldByAnother(tabs.items, tab)) refused.delete(tab.path.toLowerCase());
   return last;
+}
+
+/** How long a tab stays awake after leaving the screen. */
+let sleepAfter = 5 * 60_000;
+let sleepTimer = window.setInterval(sleepTabs, 10_000);
+let falling = false;
+/** The save before sleep under way, or the last one; never rejects. */
+let autosave: Promise<unknown> = Promise.resolve();
+/** Files (in lower case) whose save before sleep failed, said once until one succeeds. */
+const refused = new Set<string>();
+
+/** Frees the tabs not used for a while, saving their changes first. One that cannot be saved stays awake. */
+async function sleepTabs() {
+  if (falling) return;
+  falling = true;
+  const messages: string[] = [];
+  for (const tab of unused(tabs.items, tabs.current, performance.now() - sleepAfter)) {
+    const { view } = tab;
+    // While questions about unsaved changes are answered nothing is saved, and the user may take the tab back anytime.
+    const idle = () =>
+      !modal() && !settling && !closing && tab.view === view && tabs.items.includes(tab) && tabs.current !== tab;
+    if (!view || !idle()) continue;
+    if (view.dirty && !heldByAnother(tabs.items, tab)) {
+      const key = tab.path.toLowerCase();
+      const saving = view.save(false);
+      autosave = saving.catch(() => {});
+      try {
+        await saving;
+        refused.delete(key);
+      } catch (error) {
+        tab.left = performance.now(); // try again after as long
+        const changed = "Cannot save: the file was changed by another program";
+        const reason = String(error) === "changed" ? changed : String(error);
+        if (!refused.has(key)) messages.push(`${fileName(tab.path)}: ${reason}. Its changes are kept.`);
+        refused.add(key);
+        continue;
+      }
+    }
+    // Changed again during the save: it stays for the next time.
+    if (idle() && (!view.dirty || heldByAnother(tabs.items, tab))) discard(tab);
+  }
+  if (messages.length) toast(messages.join(" "));
+  falling = false;
 }
 
 async function closeTab() {
@@ -177,10 +276,7 @@ async function closeTab() {
   if (!(await settle(tab)) || tabs.current !== tab) return;
   // Discarded changes are shared by every tab on the file: the others load it afresh.
   if (tab.view?.dirty) {
-    for (const twin of tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path) && t.view)) {
-      discard(twin);
-      twin.loading = undefined;
-    }
+    for (const twin of tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path))) discard(twin);
   }
   tabs.close(tabs.active, discard(tab));
   void show();
@@ -199,9 +295,9 @@ async function closeAllTabs() {
 }
 
 /** A tab that is not added yet, so a broken file never becomes one. */
-async function load(path: string, place: Place): Promise<Tab> {
-  const tab: Tab = { path, place, loading: openView(path) };
-  await tab.loading;
+async function newTab(path: string, place: Place): Promise<Tab> {
+  const tab: Tab = { path, place };
+  await load(tab);
   return tab;
 }
 
@@ -224,14 +320,13 @@ async function openPaths(paths: string[]) {
         }
       }
       const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
-      const tab = await load(path, place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 });
+      const tab = await newTab(path, place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 });
       added.push(tab);
       chosen.push(tab);
     } catch (error) {
       toast(String(error));
     }
   }
-  park();
   for (const tab of added) tabs.insert(tab);
   const first = chosen.find((tab) => tabs.items.includes(tab));
   if (first) activate(tabs.items.indexOf(first));
@@ -241,8 +336,7 @@ async function reopenTab() {
   const closed = tabs.reopen();
   if (!closed) return;
   try {
-    const tab = await load(closed.data.path, closed.data.place);
-    park();
+    const tab = await newTab(closed.data.path, closed.data.place);
     const index = Math.min(closed.index, tabs.items.length);
     tabs.insert(tab, index);
     activate(index);
@@ -467,5 +561,10 @@ void listen("launched", openLaunched).then(openLaunched);
 
 if (import.meta.env.DEV) {
   const opened = (paths: string[]) => inTurn(() => openPaths(paths));
-  Object.assign(window, { openPath: (path: string) => opened([path]), openPaths: opened });
+  const sleepSooner = (ms: number) => {
+    sleepAfter = ms;
+    clearInterval(sleepTimer);
+    sleepTimer = window.setInterval(sleepTabs, ms / 10);
+  };
+  Object.assign(window, { openPath: (path: string) => opened([path]), openPaths: opened, sleepAfter: sleepSooner });
 }

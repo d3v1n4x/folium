@@ -18,6 +18,16 @@ export const samePath = (a: string, b: string) => a.toLowerCase() === b.toLowerC
 /** The tab to use for a file, from tabs with the most recently used first. */
 export const openTab = <T extends { path: string }>(recent: T[], path: string) => recent.find((tab) => samePath(tab.path, path));
 
+interface Loadable { path: string; view?: unknown; left?: number }
+
+/** The loaded tabs that left the screen at `before` or earlier; the one on screen never counts. */
+export const unused = <T extends Loadable>(tabs: T[], current: T | undefined, before: number) =>
+  tabs.filter((tab) => tab !== current && tab.view !== undefined && tab.left! <= before);
+
+/** Whether another loaded tab is on the same file, and so holds the same unsaved changes. */
+export const heldByAnother = <T extends Loadable>(tabs: T[], tab: T) =>
+  tabs.some((other) => other !== tab && other.view !== undefined && samePath(other.path, tab.path));
+
 /** Open tabs in order, which one is active, how recently each was used and which were closed. */
 export class Tabs<T, C> {
   readonly items: T[] = [];

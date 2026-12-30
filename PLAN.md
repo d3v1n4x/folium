@@ -553,7 +553,7 @@ through a second launch: open tab, new tab, Esc, a mix of open and new files.
 - The same file twice in one batch asks at the second one. Esc skips only the file asked about.
 **User test:** open the same file twice, also by double-click.
 
-## Slice 22: no flash, sleeping tabs. State: todo
+## Slice 22: no flash, sleeping tabs. State: verified
 Depends on: 21. Files: `src/main.ts`, `src/tabs.ts`, `src/viewer.ts`, both `view.ts`.
 **Build:** SPEC "Open files and session", the switching and sleep points.
 - Cause of the flash: `show()` unmounts the old view, which drops its bitmaps, before the new one has drawn. A view
@@ -568,6 +568,29 @@ Depends on: 21. Files: `src/main.ts`, `src/tabs.ts`, `src/viewer.ts`, both `view
 **Done:** tests for which tabs sleep and when; all tests and the build pass; frames captured while switching PDF to PDF, PDF
 to EPUB and back show no blank one; dirty tab saved then asleep; locked file: awake, changes kept, later saved; memory
 before and after sleep recorded here.
+**Notes:**
+- `shown` (`main.ts`) is the view of the active tab from when it is mounted, `leaving` the one still on screen over it
+  until `mount()` resolves: for a PDF when every visible page is drawn (not only the first, the rest would show white),
+  for an EPUB when the page is laid out and its fonts are loaded. `leaving` is `inert`, so keys and commands go to the
+  active tab, as before. Its place is kept in `leave()`; `placeOf` asks a view only while it is `shown`.
+- `Viewer.layer` is what goes on screen (`.view` around `.scroll` and `.counter` for a PDF, `.epub` itself for a book).
+- Closing the tab on screen still removes it at once, before its neighbour is drawn: SPEC speaks of switching only.
+- `load(tab)` fills `tab.view`; a tab without `view` and `loading` is asleep. `discard` is the only way to free one: it
+  also handles a file still being loaded and keeps the jump history on the tab. A tab put in `tabs` without loading it
+  (slice 23) starts asleep with nothing else to do.
+- `sleepTabs` runs every 10 s, so sleep comes 5:00 to 5:10 after leaving. It waits while a question or the note editor is
+  up and while the app or all tabs are being closed. After a refused save it tries again 5 minutes later.
+- Highlights alone of an EPUB go to the database, so a locked or changed book does not keep that tab awake.
+- A change sets `dirty` before it is sent to Rust, and one made during a save stays unsaved (`edits`). Saves of one book
+  run one after the other. In Rust, a file written between the check and the replacement is not overwritten either.
+- Dev builds: `window.sleepAfter(ms)`.
+- Memory (slice 17 files and method, five tabs loaded, one with a new highlight, the real 5 minutes): 995 MB with all awake,
+  394 MB with only `medium-1.pdf` awake (`folium.exe` 604 to 96, renderer 107 to 62, GPU process unchanged at 172).
+- Times against slice 21, same machine and hour, 7 runs, median (the watcher also waits for the old view to be gone,
+  `[inert]`): medium-1 to large 145 to 164 ms, back 145 to 143; EPUB to PDF 170 to 142, back 69 to 94; opening `large.pdf`
+  396 to 398, `book.epub` 583 to 599. The EPUB pays for waiting until the page is complete.
+- A flash check that works: compare every CDP screencast frame of a switch with the first and the last one.
+
 **User test:** Ctrl+Tab back and forth; leave a tab with a new highlight for over 5 minutes, return to it.
 
 ## Slice 23: faster opening, less memory, final build. State: todo

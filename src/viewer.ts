@@ -14,10 +14,16 @@ export interface Place {
 
 /** What a tab needs from the view of its file, whatever the format. */
 export interface Viewer {
+  /** Scrolled or turned, and takes the keyboard. */
   readonly el: HTMLElement;
+  /** Everything of the view that is on screen; fills the window. */
+  readonly layer: HTMLElement;
+  /** Jumps so far. A tab keeps it when its view is closed, and gives it to the next one. */
+  history: object;
   /** Called after the place changed. */
   onMove: () => void;
-  mount(parent: HTMLElement, place?: Place): void;
+  /** Resolves once what is visible is drawn; never when the view is taken off screen before. */
+  mount(parent: HTMLElement, place?: Place): Promise<void>;
   unmount(): void;
   close(): void;
   place(): Place;

@@ -225,7 +225,7 @@ impl Pdf {
         if !self.dirty {
             return Ok(());
         }
-        files::check_writable(&self.path, force, |current| hash(current) == self.disk)?;
+        let checked = files::check_writable(&self.path, force, |current| hash(current) == self.disk)?;
         let (tmp, bytes) = files::write_beside(&self.path, |tmp| {
             let mut options = PdfWriteOptions::default();
             if self.doc.can_be_saved_incrementally() {
@@ -239,7 +239,7 @@ impl Pdf {
         let doc = load(&bytes).map_err(|e| e.to_string())?;
         self.doc = doc;
         self.bytes = bytes;
-        files::replace(&tmp, &self.path)?;
+        files::replace(&tmp, &self.path, checked)?;
         self.disk = hash(&self.bytes);
         self.dirty = false;
         Ok(())

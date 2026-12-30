@@ -34,6 +34,10 @@ interface Shared {
   hash: string;
   refs: number;
   dirty: boolean;
+  /** Counts the changes, to tell whether one was made during a save. */
+  edits: number;
+  /** The last save, over once it settles: two at once would write the same temporary file. */
+  saving: Promise<void>;
   marks: Mark[];
   nextId: number;
   /** The table of contents as edited, and whether it differs from the file's. */
@@ -50,6 +54,7 @@ const entries = (items: TocItem[]): Entry[] =>
   items.map(({ label, href, subitems }) => ({ title: label ?? "", href, children: entries(subitems ?? []) }));
 const books = new Map<string, Shared>();
 
+/** What is shared about a book, held until `release`. */
 async function share(path: string): Promise<Shared> {
   const key = path.toLowerCase();
   if (!books.has(key)) {
@@ -57,10 +62,19 @@ async function share(path: string): Promise<Shared> {
     const marks = highlights.map((mark, id) => ({ ...mark, id }));
     // Another tab may have loaded it in the meantime.
     if (!books.has(key)) {
-      books.set(key, { path, hash, refs: 0, dirty: false, marks, nextId: marks.length, tocDirty: false, written: new Map() });
+      books.set(key, {
+        path, hash, refs: 0, dirty: false, edits: 0, saving: Promise.resolve(),
+        marks, nextId: marks.length, tocDirty: false, written: new Map(),
+      });
     }
   }
-  return books.get(key)!;
+  const shared = books.get(key)!;
+  shared.refs++;
+  return shared;
+}
+
+function release(shared: Shared) {
+  if (--shared.refs === 0) books.delete(shared.path.toLowerCase());
 }
 
 /** Green under the words; the colours come from the stylesheet, which knows about inversion. */
@@ -132,7 +146,9 @@ async function readBook(path: string, shared: Shared) {
 /** Two pages of one EPUB side by side. The position is the CFI of what is on screen. */
 export class EpubView implements Viewer {
   readonly el = document.createElement("div");
-  private readonly history = new History<string>();
+  readonly layer = this.el;
+  history = new History<string>();
+  private closed = false;
   private pages?: Paginator;
   private cfi?: string;
   private zoom = 1;
@@ -154,15 +170,19 @@ export class EpubView implements Viewer {
     private readonly shared: Shared,
     private readonly onError: (message: string) => void,
   ) {
-    shared.refs++;
     this.el.className = "epub";
     this.el.tabIndex = -1;
   }
 
   static async open(path: string, onError: (message: string) => void): Promise<EpubView> {
     const shared = await share(path);
-    const { book, read } = await readBook(path, shared);
-    return new EpubView(book, read, shared, onError);
+    try {
+      const { book, read } = await readBook(path, shared);
+      return new EpubView(book, read, shared, onError);
+    } catch (error) {
+      release(shared);
+      throw error;
+    }
   }
 
   mount(parent: HTMLElement, place: Place = this.place()) {
@@ -187,7 +207,12 @@ export class EpubView implements Viewer {
     pages.open(this.book);
     this.el.append(pages);
     this.el.focus();
-    this.goto(this.cfi ? this.book.resolveCFI(this.cfi) : this.start());
+    const target = this.cfi ? this.book.resolveCFI(this.cfi) : this.start();
+    return new Promise<void>((resolve) => {
+      void this.goto(target)
+        ?.then(() => this.page?.doc.fonts.ready)
+        .then(() => this.pages === pages && resolve());
+    });
   }
 
   /** A page frame cannot leave the document and come back, so the paginator is rebuilt on every mount. */
@@ -202,8 +227,10 @@ export class EpubView implements Viewer {
   }
 
   close() {
+    if (this.closed) return;
+    this.closed = true;
     this.unmount();
-    if (--this.shared.refs === 0) books.delete(this.shared.path.toLowerCase());
+    release(this.shared);
     this.book.destroy();
   }
 
@@ -221,14 +248,22 @@ export class EpubView implements Viewer {
     return this.shared.dirty || this.shared.tocDirty;
   }
 
-  async save(force: boolean) {
+  save(force: boolean) {
+    const saved = this.shared.saving.then(() => this.write(force));
+    this.shared.saving = saved.catch(() => {});
+    return saved;
+  }
+
+  private async write(force: boolean) {
     const { shared } = this;
     if (!this.dirty) return;
+    const { edits } = shared;
     if (shared.tocDirty) await this.writeToc(force);
     // Also after a change to the file alone, so the stored hash follows it.
     const highlights = shared.marks.map(({ cfi, text, note }) => ({ cfi, text, note }));
     await invoke("save_highlights", { path: shared.path, hash: shared.hash, highlights });
-    shared.dirty = false;
+    // A change made meanwhile may have come too late for it.
+    if (shared.edits === edits) shared.dirty = shared.tocDirty = false;
     EpubView.onDirty();
   }
 
@@ -239,7 +274,6 @@ export class EpubView implements Viewer {
     const files = { ...(await anchoredChapters(this.read, tree)), ...(await tocFiles(this.read, tree)) };
     shared.hash = await invoke<string>("save_epub", { path: shared.path, hash: shared.hash, force, files });
     for (const [name, content] of Object.entries(files)) shared.written.set(name, content);
-    shared.tocDirty = false;
     this.docs.clear();
   }
 
@@ -251,6 +285,7 @@ export class EpubView implements Viewer {
   async setOutline(tree: Entry[]) {
     this.shared.toc = tree;
     this.shared.tocDirty = true;
+    this.shared.edits++;
     EpubView.onDirty();
   }
 
@@ -411,6 +446,7 @@ export class EpubView implements Viewer {
 
   private changed() {
     this.shared.dirty = true;
+    this.shared.edits++;
     this.draw();
     EpubView.onDirty();
   }
@@ -448,7 +484,7 @@ export class EpubView implements Viewer {
   }
 
   private goto(target: Anchor) {
-    this.pages?.goTo(target).catch((error) => this.onError(String(error)));
+    return this.pages?.goTo(target).catch((error) => this.onError(String(error)));
   }
 
   private jump(target: Anchor) {

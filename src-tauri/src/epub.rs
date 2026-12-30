@@ -46,10 +46,10 @@ fn rewrite(original: &[u8], mut changed: BTreeMap<String, String>, to: &str) -> 
 
 /// Replaces the named entries of the book whose content hash was `hash`, and returns the new hash.
 pub fn save(path: &str, hash: &str, force: bool, changed: BTreeMap<String, String>) -> Result<String, String> {
-    files::check_writable(path, force, |current| content_hash(current) == hash)?;
+    let checked = files::check_writable(path, force, |current| content_hash(current) == hash)?;
     let original = fs::read(path).map_err(|_| files::REFUSED)?;
     let (tmp, bytes) = files::write_beside(path, |tmp| rewrite(&original, changed, tmp).map_err(|e| e.to_string()))?;
-    files::replace(&tmp, path)?;
+    files::replace(&tmp, path, checked)?;
     Ok(content_hash(&bytes))
 }
 
