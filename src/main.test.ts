@@ -64,7 +64,8 @@ beforeAll(() => {
     const real = window[name].bind(window) as (job: () => void, ms?: number) => ReturnType<typeof setTimeout>;
     vi.stubGlobal(name, (job: () => void, ms?: number) => {
       const timer = real(job, ms);
-      timers.push(timer);
+      // jsdom draws its frames with this function too: without that timer there would never be another one.
+      if (!/[\\/]jsdom[\\/]/.test(new Error().stack!.split("\n")[2])) timers.push(timer);
       return timer;
     });
   }
@@ -72,6 +73,7 @@ beforeAll(() => {
 
 const app = window as unknown as { openPath(path: string): Promise<void>; sleepAfter(ms: number): void };
 let listeners: [string, EventListener][] = [];
+/** Those of the app and its libraries. */
 let timers: ReturnType<typeof setTimeout>[] = [];
 /** Starts the app; one that runs already is gone as in a crash. */
 async function start() {

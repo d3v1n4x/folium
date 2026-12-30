@@ -342,6 +342,13 @@ function findClashes<B extends Bookmark<B>>(trees: Record<Side, Tree<B>>, moved:
   return clashes.sort((a, b) => order.get(a.keys[0])! - order.get(b.keys[0])!);
 }
 
+/** Whether an entry has the same parent and the same entry before it in both trees. */
+function samePlace<B>(a: Tree<B>, b: Tree<B>, key: string): boolean {
+  const [one, other] = [a.nodes.get(key), b.nodes.get(key)];
+  return !!one && !!other && one.parent === other.parent &&
+    a.children.get(one.parent)![one.at - 1] === b.children.get(other.parent)![other.at - 1];
+}
+
 /** Where an entry is, in words. */
 function placeText<B extends Bookmark<B>>(tree: Tree<B>, key: string): string {
   const { parent, at } = tree.nodes.get(key)!;
@@ -361,10 +368,11 @@ export function mergeTree<B extends Bookmark<B>>(base: B[], mine: B[], saved: B[
   // The order alone does not always say which entry moved: then it is the one the other side moved or deleted.
   const touched = (tree: Tree<B>, moves: Set<string>) =>
     new Set([...old.nodes.keys()].filter((key) => moves.has(key) || !tree.nodes.has(key)));
-  const here = movedEntries(old, trees.mine, touched(incoming, movedEntries(old, incoming)));
+  const there = movedEntries(old, incoming, touched(trees.mine, new Set(moves)));
+  const here = movedEntries(old, trees.mine, touched(incoming, there));
   for (const key of moves) if (old.nodes.has(key) && trees.mine.nodes.has(key)) here.add(key);
   const moved = { mine: here, saved: movedEntries(old, incoming, touched(trees.mine, here)) };
-  const clashes = findClashes(trees, moved);
+  let clashes = findClashes(trees, moved);
 
   /** With `own` the changes of the tab on top of `saved`; without, `saved` with the `base` of what conflicts. */
   const compose = (sides: Side[], own: boolean, titles?: Map<string, string>) => {
@@ -413,6 +421,15 @@ export function mergeTree<B extends Bookmark<B>>(base: B[], mine: B[], saved: B[
     if (titles?.size) rename(tree);
     return tree;
   };
+
+  // An entry that is where the tab has it, or where it was, was not moved there: only others around it were.
+  for (let still: string[] = [""]; still.length;) {
+    const results = [compose(clashes.map(() => "mine"), true), compose(clashes.map(() => "base"), false)].map(indexTree);
+    still = clashes.flatMap(({ keys, guests }) => [...keys, ...guests])
+      .filter((key) => moved.saved.has(key) && results.some((tree) => samePlace(tree, incoming, key)));
+    for (const key of still) moved.saved.delete(key);
+    if (still.length) clashes = findClashes(trees, moved);
+  }
 
   const shown = compose(clashes.map(() => "mine"), true);
   const texts = { ...trees, mine: indexTree(shown) };
