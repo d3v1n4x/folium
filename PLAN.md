@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run** (slices 0 to 16 are done, 17 to 23 are verified and wait for the user's test).
+**Testing mode: full run** (all slices, 0 to 23, are done).
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -273,7 +273,7 @@ loaded memory, exe size; record here and fix obvious outliers.
 **Notes:**
 - The release profile was already tuned (LTO, one codegen unit, strip, panic abort); nothing changed.
 - Icon source: `src-tauri/icons/icon.svg`, regenerate with `npm run tauri icon -- src-tauri/icons/icon.svg` (then delete
-  the android, ios and `64x64.png` output).
+  everything but `32x32.png`, `icon.ico` and `icon.svg`).
 - The built exe is copied to `release/folium.exe` (not committed).
 **User test:** daily-use pass over every SPEC section with the release exe.
 
@@ -424,7 +424,7 @@ selection, click on a link and on a highlight.
 Slices 17 to 23 run in this order, one at a time: nearly all of them change `src/main.ts`. Each is one task for one
 subagent. Notes of older slices about the palette, the weather, Ctrl+G and old keys describe history, not the target.
 
-## Slice 17: baseline, remove the weather, readable selection. State: verified
+## Slice 17: baseline, remove the weather, readable selection. State: done
 Depends on: nothing. Files: `src/effects/`, `src/main.ts`, `src/styles.css`, `src-tauri/src/db.rs`, `src-tauri/src/lib.rs`.
 **Build:**
 - First measure the current release-profile build and record it here: time to the first drawn page (app start with a
@@ -474,7 +474,7 @@ selected text readable in the note editor, a shown note and the search input, an
 
 **User test:** select text while writing a note.
 
-## Slice 18: new keys, plain-text help, no palette. State: verified
+## Slice 18: new keys, plain-text help, no palette. State: done
 Depends on: 17. Files: `src/keymap.ts`, `src/commands.ts`, `src/palette.ts`, `src/panel.ts`, `src/shift.ts`, `src/main.ts`.
 **Build:** SPEC "Keys and help".
 - Delete Shift Shift (`shift.ts`), `openPalette`, `Chord`, `pick`, `chooseTab`, Left-goes-back in lists, rotate left and
@@ -499,7 +499,7 @@ all; all tests and the build pass; every key pressed once in the real app in a P
 
 **User test:** Ctrl+/ and type; go through the new keys with Unikey on.
 
-## Slice 19: type the page number. State: verified
+## Slice 19: type the page number. State: done
 Depends on: 18. Files: `src/pdf/view.ts`, `src/palette.ts`, `src/main.ts`, `src/styles.css`.
 **Build:** SPEC "Reading and navigation", the counter point. Remove Ctrl+G and `openPageBox`. The counter has
 `pointer-events: none` today: only X takes the mouse. Keys typed there must not reach the keymap; scrolling must not
@@ -516,7 +516,7 @@ too large, empty, then Alt+Left goes back.
 
 **User test:** click the number, type, Enter.
 
-## Slice 20: the highlight list. State: verified
+## Slice 20: the highlight list. State: done
 Depends on: 18. Files: `src/palette.ts`, `src/annotations.ts`, both `view.ts`, `src-tauri/src/pdf.rs`, `src/styles.css`.
 **Build:** SPEC "Highlights and notes", the Ctrl+L points.
 - `Pdf::list` extracts the text of every page with highlights at once: list the highlights first and fetch the text only
@@ -538,7 +538,7 @@ the real app with several hundred highlights in a PDF, and in an EPUB.
 
 **User test:** Ctrl+L, walk down past row 5, delete one, save, reopen.
 
-## Slice 21: ask when the file is already open. State: verified
+## Slice 21: ask when the file is already open. State: done
 Depends on: 18. Files: `src/main.ts`, `src/tabs.ts`.
 **Build:** SPEC "Open files and session", the already-open point. Use `ask` and `Tabs.byRecency`; compare paths without
 case (`samePath`). Questions come one after another and files from Windows wait their turn.
@@ -553,7 +553,7 @@ through a second launch: open tab, new tab, Esc, a mix of open and new files.
 - The same file twice in one batch asks at the second one. Esc skips only the file asked about.
 **User test:** open the same file twice, also by double-click.
 
-## Slice 22: no flash, sleeping tabs. State: verified
+## Slice 22: no flash, sleeping tabs. State: done
 Depends on: 21. Files: `src/main.ts`, `src/tabs.ts`, `src/viewer.ts`, both `view.ts`.
 **Build:** SPEC "Open files and session", the switching and sleep points.
 - Cause of the flash: `show()` unmounts the old view, which drops its bitmaps, before the new one has drawn. A view
@@ -593,7 +593,7 @@ before and after sleep recorded here.
 
 **User test:** Ctrl+Tab back and forth; leave a tab with a new highlight for over 5 minutes, return to it.
 
-## Slice 23: faster opening, less memory, final build. State: verified
+## Slice 23: faster opening, less memory, final build. State: done
 Depends on: 17 to 22. Files: `src/pdf/view.ts`, `src/epub/view.ts`, `src/main.ts`, `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`.
 **Build:** each point is measured with the method of slice 17 and dropped if it does not help.
 - `add()` queues text, links and marks of up to five pages on the single PDF thread before the first bitmap: render the
