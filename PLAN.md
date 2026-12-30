@@ -855,7 +855,7 @@ with the new types, typing state against the keymap, drafts with undo; all tests
 incl. a 10 MB file; app start and opening a PDF not slower than in slice 23.
 **User test:** open a `txt` and a `json`, type Vietnamese with Unikey, Esc then T, save, undo after sleep.
 
-## Slice 30: new file, find and replace. State: todo
+## Slice 30: new file, find and replace. State: verified
 Depends on: 29. Files: `src/main.ts`, `src/palette.ts`, `src/commands.ts`, `src/tabs.ts`, `src/text/view.ts`, `src/text/replace.ts`.
 **Build:** SPEC "Text files", the Ctrl+N and Ctrl+H points.
 - An unnamed tab is called `untitled` and sleeps with its draft like any other. An empty one closes without a question; a
@@ -864,11 +864,20 @@ Depends on: 29. Files: `src/main.ts`, `src/palette.ts`, `src/commands.ts`, `src/
   if that file had been opened (formatted view included).
 - Replacing finds what Ctrl+F finds. Replace all is one undo step.
 
+**Notes:**
+- An unnamed tab has the path `UNTITLED`; `unnamed(tab)` in `src/tabs.ts`, same constant in `db.rs`.
+- `Editable` / `isEditable` in `src/viewer.ts`: `type()`, `saveAs(path)`, `replace(text)`, `replaceAll(text)`.
+- The format sits in a `Compartment` that `saveAs` reconfigures, so a format stays a plain CodeMirror `Extension`.
+- Search matches follow only changes made by replacing: a `takeOver` (slice 33) with the search box open must end or repeat the search.
+- `writeNew` in `src/main.ts` has the dialog, the type check and the open-file check, for slice 34. `TextDocument.saveAs` always
+  overwrites.
+- `src/main.test.ts` runs `main.ts` against a fake backend; reuse it.
+
 **Done:** tests for replacing (also a replacement containing the search text) and for unnamed tabs asleep, after a crash, saved and
 discarded; all tests and the build pass; seen in the real app.
 **User test:** Ctrl+N, type, wait for sleep, come back, save; Ctrl+H.
 
-## Slice 31: formatted Markdown. State: todo
+## Slice 31: formatted Markdown. State: in progress
 Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 **Build:** SPEC "Text files", the `md` point, as CodeMirror decorations over the source.
 - Only the lines being edited show their markup; not typing, none does. For a code block or a table that is the whole block. The
@@ -881,7 +890,7 @@ Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 light, typing across lines, a 1 MB file scrolled and typed in smoothly.
 **User test:** open a real `.md`, edit a heading, a list, a table.
 
-## Slice 32: JSON and XML as a tree. State: todo
+## Slice 32: JSON and XML as a tree. State: in progress
 Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests, `src/styles.css`.
 **Build:** SPEC "Text files", the `json` / `xml` points.
 - The rows come from CodeMirror's syntax tree of the document, which tolerates errors; only rows near the screen are drawn.
