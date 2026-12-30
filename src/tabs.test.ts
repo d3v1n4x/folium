@@ -1,8 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { Tabs, tabNames } from "./tabs";
+import { Tabs, openTab, tabNames } from "./tabs";
 
 it("numbers tabs with equal file names", () => {
   expect(tabNames(["C:\\a\\x.pdf", "C:\\y.pdf", "D:\\b\\X.pdf"])).toEqual(["x.pdf (1)", "y.pdf", "X.pdf (2)"]);
+});
+
+it("finds the most recently used tab on a file, whatever the case of the path", () => {
+  const tabs = new Tabs<{ path: string }, string>();
+  const [first, other, second] = ["C:\\Sách\\a.pdf", "C:\\b\\a.pdf", "c:\\SÁCH\\A.PDF"].map((path) => ({ path }));
+  for (const tab of [first, other, second]) tabs.insert(tab);
+  const find = (path: string) => openTab(tabs.byRecency(), path);
+  expect(find("C:\\sách\\a.pdf")).toBe(first); // never used: tab order
+  tabs.use(first);
+  tabs.use(second);
+  tabs.use(other);
+  expect(find("C:\\sách\\a.pdf")).toBe(second);
+  expect(find("C:\\b\\A.pdf")).toBe(other);
+  expect(find("C:\\a.pdf")).toBeUndefined();
+  tabs.remove(2);
+  expect(find("C:\\sách\\a.pdf")).toBe(first);
 });
 
 describe("Tabs", () => {

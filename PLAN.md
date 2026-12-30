@@ -538,12 +538,19 @@ the real app with several hundred highlights in a PDF, and in an EPUB.
 
 **User test:** Ctrl+L, walk down past row 5, delete one, save, reopen.
 
-## Slice 21: ask when the file is already open. State: todo
+## Slice 21: ask when the file is already open. State: verified
 Depends on: 18. Files: `src/main.ts`, `src/tabs.ts`.
 **Build:** SPEC "Open files and session", the already-open point. Use `ask` and `Tabs.byRecency`; compare paths without
 case (`samePath`). Questions come one after another and files from Windows wait their turn.
 **Done:** tests for choosing the tab; all tests and the build pass; seen in the real app through the dialog path and
 through a second launch: open tab, new tab, Esc, a mix of open and new files.
+**Notes:**
+- Ctrl+O and Windows share one queue (`inTurn` in `main.ts`): a batch starts only when the one before is over and no
+  question or note editor is up. Inside a batch every file is loaded, or asked about, before the first tab is shown.
+- `ask` now waits for the question or note editor on screen instead of replacing it, for every question (also those for
+  closing the window). A question takes the focus back when a view gets on screen behind it.
+- `openTab` and `samePath` (on two paths) are in `tabs.ts`. A new tab on an open file starts at that tab's place.
+- The same file twice in one batch asks at the second one. Esc skips only the file asked about.
 **User test:** open the same file twice, also by double-click.
 
 ## Slice 22: no flash, sleeping tabs. State: todo

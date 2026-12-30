@@ -79,6 +79,34 @@ it("lets others wait for a question to be answered", async () => {
   expect(free).toBe(true);
 });
 
+it("asks one question after another", async () => {
+  const question = () => document.querySelector(".box p")?.textContent;
+  const answers = ["First?", "Second?", "Third?"].map((q) => ask(q, ["Yes", "No"], () => {}));
+  expect(question()).toBe("First?");
+  press("Enter");
+  expect(await answers[0]).toBe(0);
+  await vi.waitFor(() => expect(question()).toBe("Second?"));
+  press("Escape");
+  expect(await answers[1]).toBeNull();
+  await vi.waitFor(() => expect(question()).toBe("Third?"));
+  press("ArrowDown");
+  press("Enter");
+  expect(await answers[2]).toBe(1);
+});
+
+it("keeps the keyboard in a question", async () => {
+  const other = document.body.appendChild(document.createElement("input"));
+  void ask("Save?", ["Save"], () => {});
+  other.focus();
+  await Promise.resolve();
+  expect(document.activeElement).toBe(document.querySelector(".box"));
+  closeBox();
+  other.focus();
+  await Promise.resolve();
+  expect(document.activeElement).toBe(other);
+  other.remove();
+});
+
 /** `count` highlights, the texts asked for and what was done to them. */
 function marks(count: number) {
   const log = { asked: new Set<number>(), gone: [] as number[], removed: [] as number[], closed: vi.fn() };

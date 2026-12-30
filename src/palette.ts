@@ -17,7 +17,7 @@ let waiting: (() => void)[] = [];
 /** A box that waits for an answer: no shortcut may replace it. */
 export const modal = () => held;
 export const closeBox = () => close?.();
-/** Resolves once no box is waiting for an answer. */
+/** Resolves once the box waiting for an answer is gone; another waiter may have opened the next one by then. */
 export const answered = () => (held ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve());
 
 /** An empty box over the content; a click outside closes it, unless it keeps itself. */
@@ -152,6 +152,8 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
     const title = document.createElement("p");
     title.textContent = question;
     el.append(title);
+    // A view that gets on screen meanwhile takes the focus.
+    el.addEventListener("focusout", () => queueMicrotask(() => el.isConnected && el.focus()));
   }
   const rows = list(el);
   rows.show(items, current);
@@ -230,8 +232,9 @@ export function openList(rows: Row[], onClose: () => void) {
   el.focus();
 }
 
-/** Asks one of the choices; null when cancelled with Esc. */
-export function ask(question: string, choices: string[], onClose: () => void): Promise<number | null> {
+/** Asks one of the choices, after the question on screen if there is one; null when cancelled with Esc. */
+export async function ask(question: string, choices: string[], onClose: () => void): Promise<number | null> {
+  while (modal()) await answered();
   return new Promise((resolve) => {
     let chosen: number | null = null;
     const items = choices.map((label, i) => ({ label, run: () => (chosen = i) }));

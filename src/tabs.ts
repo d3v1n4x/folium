@@ -12,6 +12,12 @@ export function tabNames(paths: string[]): string[] {
   });
 }
 
+/** Windows paths ignore case. */
+export const samePath = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The tab to use for a file, from tabs with the most recently used first. */
+export const openTab = <T extends { path: string }>(recent: T[], path: string) => recent.find((tab) => samePath(tab.path, path));
+
 /** Open tabs in order, which one is active, how recently each was used and which were closed. */
 export class Tabs<T, C> {
   readonly items: T[] = [];

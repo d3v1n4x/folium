@@ -13,7 +13,7 @@ import {
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
-import { Tabs, tabNames } from "./tabs";
+import { Tabs, openTab, samePath, tabNames } from "./tabs";
 import { toast } from "./toast";
 import type { Place, Viewer } from "./viewer";
 
@@ -44,8 +44,7 @@ const openView = (path: string): Promise<Viewer> =>
 /** The view on screen, when it is a PDF. */
 const pdf = () => (shown instanceof PdfView ? shown : null);
 const names = () => tabNames(tabs.items.map((tab) => tab.path));
-const samePath = (a: Tab, b: Tab) => a.path.toLowerCase() === b.path.toLowerCase();
-const mark = (tab: Tab) => (tabs.items.some((t) => samePath(t, tab) && t.view?.dirty) ? "*" : "");
+const mark = (tab: Tab) => (tabs.items.some((t) => samePath(t.path, tab.path) && t.view?.dirty) ? "*" : "");
 
 function updateTitle() {
   const tab = tabs.current;
@@ -88,7 +87,7 @@ async function settle(tab: Tab): Promise<boolean> {
 async function settleAll() {
   const seen: Tab[] = [];
   for (const tab of tabs.items.filter((t) => t.view?.dirty)) {
-    if (seen.some((t) => samePath(t, tab))) continue;
+    if (seen.some((t) => samePath(t.path, tab.path))) continue;
     seen.push(tab);
     if (!(await settle(tab))) return false;
   }
@@ -178,7 +177,7 @@ async function closeTab() {
   if (!(await settle(tab)) || tabs.current !== tab) return;
   // Discarded changes are shared by every tab on the file: the others load it afresh.
   if (tab.view?.dirty) {
-    for (const twin of tabs.items.filter((t) => t !== tab && samePath(t, tab) && t.view)) {
+    for (const twin of tabs.items.filter((t) => t !== tab && samePath(t.path, tab.path) && t.view)) {
       discard(twin);
       twin.loading = undefined;
     }
@@ -206,22 +205,36 @@ async function load(path: string, place: Place): Promise<Tab> {
   return tab;
 }
 
-/** Opens a tab for each file and shows the first. */
+/** Opens each file, asking about those already open, and shows the first. */
 async function openPaths(paths: string[]) {
-  const opened: Tab[] = [];
+  while (modal()) await answered(); // a question or a note being written stays in front
+  closeBox();
+  const added: Tab[] = [];
+  const chosen: Tab[] = [];
   for (const path of paths) {
     try {
-      const twin = tabs.items.find((tab) => tab.path === path);
+      const twin = openTab([...added, ...tabs.byRecency()], path);
+      if (twin) {
+        const answer = await ask(`${fileName(path)} is already open`, ["Use open tab", "New tab"], focusContent);
+        if (answer === null) continue;
+        // The tab may be gone: it could have been closing when its file was asked for.
+        if (answer === 0 && (added.includes(twin) || tabs.items.includes(twin))) {
+          chosen.push(twin);
+          continue;
+        }
+      }
       const place = twin ? placeOf(twin) : await invoke<Place | null>("file_place", { path });
-      opened.push(await load(path, place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 }));
+      const tab = await load(path, place ?? { page: 0, part: 0, x: 0, zoom: 1, rotation: 0 });
+      added.push(tab);
+      chosen.push(tab);
     } catch (error) {
       toast(String(error));
     }
   }
-  if (!opened.length) return;
   park();
-  for (const tab of opened) tabs.insert(tab);
-  activate(tabs.items.indexOf(opened[0]));
+  for (const tab of added) tabs.insert(tab);
+  const first = chosen.find((tab) => tabs.items.includes(tab));
+  if (first) activate(tabs.items.indexOf(first));
 }
 
 async function reopenTab() {
@@ -240,7 +253,7 @@ async function reopenTab() {
 
 async function openDialog() {
   const paths = await open({ multiple: true, filters: [{ name: "Books", extensions: ["pdf", "epub"] }] });
-  if (paths) await openPaths(paths);
+  if (paths) await inTurn(() => openPaths(paths));
 }
 
 const focusContent = () => shown?.el.focus();
@@ -440,17 +453,19 @@ void getCurrentWindow().onCloseRequested(async (event) => {
   closing = false;
 });
 
-// Files from Windows are opened one batch at a time, after the stored session is back.
+// Files are opened one batch at a time, after the stored session is back.
 let opening = restore();
-function openLaunched() {
-  opening = opening.then(async () => {
-    const paths = await invoke<string[]>("launched_files");
-    if (!paths.length) return;
-    await answered(); // a question or a note being written stays in front
-    closeBox();
-    await openPaths(paths);
-  }).catch((error) => toast(String(error)));
+function inTurn(job: () => Promise<void>) {
+  opening = opening.then(job).catch((error) => toast(String(error)));
+  return opening;
 }
+const openLaunched = () => inTurn(async () => {
+  const paths = await invoke<string[]>("launched_files");
+  if (paths.length) await openPaths(paths);
+});
 void listen("launched", openLaunched).then(openLaunched);
 
-if (import.meta.env.DEV) Object.assign(window, { openPath: (path: string) => openPaths([path]), openPaths });
+if (import.meta.env.DEV) {
+  const opened = (paths: string[]) => inTurn(() => openPaths(paths));
+  Object.assign(window, { openPath: (path: string) => opened([path]), openPaths: opened });
+}
