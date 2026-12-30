@@ -23,7 +23,6 @@ export const COMMANDS = [
   { title: "next page", key: "ArrowRight", file: true },
   { title: "first page", key: "Home", file: true },
   { title: "last page", key: "End", file: true },
-  { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true },
   { title: "back", key: "Alt+ArrowLeft", file: true },
   { title: "forward", key: "Alt+ArrowRight", file: true },
   { title: "bookmarks", key: "Ctrl+KeyB", file: true },

@@ -499,13 +499,21 @@ all; all tests and the build pass; every key pressed once in the real app in a P
 
 **User test:** Ctrl+/ and type; go through the new keys with Unikey on.
 
-## Slice 19: type the page number. State: todo
+## Slice 19: type the page number. State: verified
 Depends on: 18. Files: `src/pdf/view.ts`, `src/palette.ts`, `src/main.ts`, `src/styles.css`.
 **Build:** SPEC "Reading and navigation", the counter point. Remove Ctrl+G and `openPageBox`. The counter has
 `pointer-events: none` today: only X takes the mouse. Keys typed there must not reach the keymap; scrolling must not
 overwrite a number being typed.
 **Done:** test for parsing and clamping; all tests and the build pass; seen in the real app: jump, Esc, click outside,
 too large, empty, then Alt+Left goes back.
+**Notes:**
+- The current number is an `<input>` inside `.counter` (`PdfView.number`), so read its `value`: `.counter`'s text is only
+  `/ Y`. While `typing`, `showNumber` leaves it alone.
+- Losing the focus is what cancels, whatever takes it (Esc, a press elsewhere, a box, another window): a tab switch that
+  keeps the old view on screen gets this for free as long as the new view takes the focus.
+- Empty or 0 and Enter: closes without a jump. The wheel over the number scrolls the page.
+- The help does not mention the click: SPEC lists its mouse actions and this is not one of them.
+
 **User test:** click the number, type, Enter.
 
 ## Slice 20: the highlight list. State: todo

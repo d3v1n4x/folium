@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, layout, rotated, scrollFor, spotAt, unrotate, visible } from "./layout";
+import { GAP, layout, pageNumber, rotated, scrollFor, spotAt, unrotate, visible } from "./layout";
 
 describe("layout", () => {
   it("renders at 100% and shrinks pages wider than the view", () => {
@@ -48,4 +48,13 @@ describe("rotated", () => {
       expect(unrotate(x, y, 100, 200, rotation)).toEqual([3, 7]);
     }
   });
+});
+
+it("reads a typed page number, up to the last page", () => {
+  expect(pageNumber("7", 12)).toBe(7);
+  expect(pageNumber("007", 12)).toBe(7);
+  expect(pageNumber("12", 12)).toBe(12);
+  expect(pageNumber("13", 12)).toBe(12);
+  expect(pageNumber("9".repeat(400), 12)).toBe(12);
+  for (const none of ["", "0", " ", "-3", "1.5", "2e1", "x"]) expect(pageNumber(none, 12)).toBeNull();
 });

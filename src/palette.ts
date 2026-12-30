@@ -255,15 +255,3 @@ export function openSearch(onFind: (query: string) => void, onStep: (by: number)
   });
   return (text: string) => (count.textContent = text);
 }
-
-export function openPageBox(total: number, onPage: (page: number) => void, onClose: () => void) {
-  const { el, input } = box(onClose);
-  el.classList.add("goto");
-  input.inputMode = "numeric";
-  input.addEventListener("keydown", (e) => {
-    if (e.code !== "Enter" && e.code !== "NumpadEnter") return;
-    const page = Number(input.value.trim());
-    closeBox();
-    if (Number.isInteger(page) && page >= 1) onPage(Math.min(page, total));
-  });
-}

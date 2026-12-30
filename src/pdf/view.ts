@@ -6,7 +6,9 @@ import { History } from "../history";
 import { openEditor, openNote } from "../palette";
 import { Search } from "../search";
 import type { Place, Viewer } from "../viewer";
-import { GAP, type Layout, layout, rotated, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible } from "./layout";
+import {
+  GAP, type Layout, layout, pageNumber, rotated, type Rotation, scrollFor, type Spot, spotAt, unrotate, visible,
+} from "./layout";
 import { inQuad, type Line, onText, type Position, type Quad, quadsBetween, textBetween, words } from "./text";
 
 interface Opened { id: number; pages: [number, number][] }
@@ -65,6 +67,9 @@ export class PdfView implements Viewer {
   private readonly content = document.createElement("div");
   /** "current / total", over the bottom right corner. */
   private readonly counter = document.createElement("div");
+  /** The current number, which can be typed over to jump. */
+  private readonly number = document.createElement("input");
+  private typing = false;
   private readonly views = new Map<number, PageView>();
   private readonly texts = new Map<number, Line[]>();
   private readonly links = new Map<number, Link[]>();
@@ -98,6 +103,10 @@ export class PdfView implements Viewer {
     this.el.tabIndex = -1;
     this.content.className = "pages";
     this.counter.className = "counter";
+    this.number.inputMode = "numeric";
+    this.number.tabIndex = -1;
+    this.counter.append(this.number, ` / ${this.pageCount}`);
+    this.listenToNumber();
     this.el.append(this.content);
     this.el.addEventListener("scroll", () => {
       if (this.layout) this.track();
@@ -152,6 +161,10 @@ export class PdfView implements Viewer {
         if (e.key === "Control") this.showGrab(e.ctrlKey);
       }, { capture: true, signal: this.mounted.signal });
     }
+    // Also a press that would not move the focus, such as on a scrollbar.
+    addEventListener("mousedown", (e) => {
+      if (this.typing && e.target !== this.number) this.el.focus();
+    }, { capture: true, signal: this.mounted.signal });
     this.el.focus();
   }
 
@@ -162,6 +175,7 @@ export class PdfView implements Viewer {
     this.resize.disconnect();
     this.release();
     this.mounted.abort();
+    this.typing = false;
     this.pointer = undefined;
     this.el.remove();
     this.counter.remove();
@@ -409,13 +423,52 @@ export class PdfView implements Viewer {
     return { ...this.spot, x: this.x, zoom: this.zoom, rotation: this.rotation };
   }
 
-  get pageCount() {
+  private get pageCount() {
     return this.doc.pages.length;
   }
 
   /** The page at the top of the view, from 0. */
   get page() {
     return this.spot.page;
+  }
+
+  /** A click on the number selects it to be typed over; Enter jumps, losing the focus cancels. */
+  private listenToNumber() {
+    const { number } = this;
+    number.addEventListener("mousedown", (e) => {
+      if (this.typing) return;
+      e.preventDefault(); // it would put the caret where the click was
+      number.focus();
+      number.select();
+    });
+    number.addEventListener("focus", () => (this.typing = true));
+    number.addEventListener("blur", () => {
+      this.typing = false;
+      this.showNumber();
+    });
+    number.addEventListener("input", () => {
+      const digits = number.value.replace(/\D/g, "");
+      if (digits !== number.value) number.value = digits;
+    });
+    number.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.code === "Tab") e.preventDefault();
+      if (e.isComposing) return;
+      if (e.code === "Escape") this.el.focus();
+      else if (e.code === "Enter" || e.code === "NumpadEnter") {
+        const page = pageNumber(number.value, this.pageCount);
+        this.el.focus();
+        if (page !== null) this.jump(page - 1);
+      }
+    });
+    // The number lies over the pages but not inside them.
+    number.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey) this.el.scrollBy(e.deltaX, e.deltaY);
+    }, { passive: true });
+  }
+
+  private showNumber() {
+    if (!this.typing) this.number.value = String(this.page + 1);
   }
 
   private track() {
@@ -621,7 +674,7 @@ export class PdfView implements Viewer {
 
   private update() {
     if (this.closed || !this.layout) return;
-    this.counter.textContent = `${this.page + 1} / ${this.pageCount}`;
+    this.showNumber();
     const order = this.wanted();
     const keep = new Set(order);
     const selection = getSelection();

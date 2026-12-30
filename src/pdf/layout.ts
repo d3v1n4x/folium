@@ -42,6 +42,12 @@ export function layout(pages: [number, number][], viewWidth: number, zoom = 1, r
   return { scales, boxes, width, height: Math.max(0, top - GAP) };
 }
 
+/** The page a typed number means, from 1; null when it means none. */
+export function pageNumber(text: string, count: number): number | null {
+  const page = /^\d+$/.test(text) ? Number(text) : 0;
+  return page ? Math.min(page, count) : null;
+}
+
 /** First and last page index intersecting the viewport. */
 export function visible(boxes: Box[], scrollTop: number, viewHeight: number): [number, number] {
   let lo = 0;

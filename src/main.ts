@@ -9,7 +9,7 @@ import { commandFor, helpLines, type Title } from "./commands";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
 import {
-  answered, ask, closeBox, modal, openChoice, openHelp, openList, openPageBox, openSearch, openSwitcher,
+  answered, ask, closeBox, modal, openChoice, openHelp, openList, openSearch, openSwitcher,
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
@@ -245,11 +245,6 @@ async function openDialog() {
 
 const focusContent = () => shown?.el.focus();
 
-function goToPage() {
-  const view = pdf();
-  if (view) openPageBox(view.pageCount, (page) => view.jump(page - 1), focusContent);
-}
-
 async function highlightList() {
   const view = shown;
   if (!view) return;
@@ -355,7 +350,6 @@ const actions: Record<Title, () => void> = {
   "next page": () => shown?.turn(1),
   "first page": () => shown?.first(),
   "last page": () => shown?.last(),
-  "go to page": goToPage,
   back: () => shown?.back(),
   forward: () => shown?.forward(),
   bookmarks: () => void bookmarks(),

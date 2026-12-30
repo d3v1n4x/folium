@@ -63,7 +63,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .box li { display: flex; gap: 12px; justify-content: space-between; padding: 5px 12px; white-space: nowrap; cursor: pointer; }
 .box li.selected { background: var(--fg); color: var(--bg); }
 .box li small { overflow: hidden; text-overflow: ellipsis; opacity: 0.6; font: inherit; }
-.box.goto { width: 220px; }
 .box:focus { outline: none; }
 .box p { margin: 0; padding: 8px 12px; overflow-wrap: anywhere; border-bottom: 1px solid var(--dim); }
 .box pre { margin: 0; padding: 8px 12px; max-height: 60vh; overflow: auto; border-top: 1px solid var(--dim); scrollbar-width: thin; font: inherit; line-height: 1.6; white-space: pre-wrap; }
@@ -102,6 +101,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .counter {
   position: fixed; bottom: 8px; right: 20px; z-index: 3; padding: 2px 8px; pointer-events: none;
   background: var(--bg); color: var(--fg); border: 1px solid var(--dim); opacity: 0.8;
+}
+/* Only the current number takes the mouse. */
+.counter input {
+  field-sizing: content; min-width: 1ch; padding: 0; border: 0; outline: none; pointer-events: auto;
+  background: none; color: inherit; font: inherit; text-align: right;
 }
 
 /* The address of the hovered external link, always whole. */
