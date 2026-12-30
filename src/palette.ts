@@ -11,7 +11,6 @@ let close: (() => void) | null = null;
 let held = false;
 let waiting: (() => void)[] = [];
 
-export const boxOpen = () => close !== null;
 /** A box that waits for an answer: no shortcut may replace it. */
 export const modal = () => held;
 export const closeBox = () => close?.();
@@ -128,27 +127,28 @@ export function openSwitcher(items: Item[], onClose: () => void) {
   addEventListener("blur", closeBox, { signal: listeners.signal });
 }
 
-/** A search over the items, listed only once something is typed. `onClose` gets the text, to open it again as it was. */
-export function openPalette(items: Item[], onClose: (text: string) => void, text = "") {
-  const { el, input } = box(() => onClose(input.value));
-  input.value = text;
-  const rows = list(el);
-  const found = (item: Item) => matches(input.value, `${item.label} ${item.hint ?? ""}`);
-  const filter = () => rows.show(input.value.trim() ? items.filter(found) : []);
+/** Plain text to read, filtered by what is typed; Esc or Ctrl+/ closes it. */
+export function openHelp(lines: string[], onClose: () => void) {
+  const { el, input } = box(onClose);
+  const text = document.createElement("pre");
+  el.append(text);
+  const filter = () => (text.textContent = lines.filter((line) => matches(input.value, line)).join("\n"));
   input.addEventListener("input", filter);
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
-    if (e.code === "ArrowDown") rows.move(1);
-    else if (e.code === "ArrowUp") rows.move(-1);
-    else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
-    else return;
+    if (e.ctrlKey && e.code === "Slash") {
+      if (!e.repeat) closeBox();
+    } else if (e.code === "ArrowDown") text.scrollBy(0, 40);
+    else if (e.code === "ArrowUp") text.scrollBy(0, -40);
+    else if (e.code !== "Tab") return;
     e.preventDefault();
   });
+  text.addEventListener("mousedown", (e) => e.preventDefault()); // the focus stays in the input
   filter();
 }
 
-/** A short list to pick from, starting on the current value. Left goes `back`; a question has nowhere to go back to. */
-export function openChoice(items: Item[], current: number, onClose: () => void, back?: () => void, question?: string) {
+/** A short list to pick from, starting on the current value. */
+export function openChoice(items: Item[], current: number, onClose: () => void, question?: string) {
   const el = frame(onClose, question !== undefined);
   if (question !== undefined) {
     const title = document.createElement("p");
@@ -165,10 +165,6 @@ export function openChoice(items: Item[], current: number, onClose: () => void, 
     else if (e.code === "ArrowUp") rows.move(-1);
     else if (e.code === "Enter" || e.code === "NumpadEnter") rows.enter();
     else if (e.code === "Escape") closeBox();
-    else if (e.code === "ArrowLeft" && back) {
-      closeBox();
-      back();
-    }
   });
   el.focus();
 }
@@ -198,7 +194,7 @@ export function ask(question: string, choices: string[], onClose: () => void): P
     let chosen: number | null = null;
     const items = choices.map((label, i) => ({ label, run: () => (chosen = i) }));
     // The box closes before the chosen item runs.
-    openChoice(items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), undefined, question);
+    openChoice(items, 0, () => queueMicrotask(() => (onClose(), resolve(chosen))), question);
   });
 }
 

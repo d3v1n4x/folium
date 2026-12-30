@@ -470,10 +470,10 @@ export class PdfView implements Viewer {
   }
 
   /** Turns every page a quarter, clockwise for a positive step; only the view changes. */
-  rotate(step: 1 | -1) {
+  rotate() {
     if (!this.layout) return;
     getSelection()!.removeAllRanges();
-    this.rotation = ((this.rotation + step + 4) % 4) as Rotation;
+    this.rotation = ((this.rotation + 1) % 4) as Rotation;
     this.arrange();
     this.el.scrollTop = scrollFor(this.layout.boxes, this.spot);
     this.track();

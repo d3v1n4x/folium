@@ -42,7 +42,7 @@ Chat with the user in casual Vietnamese. When revising something they already re
 - **Matrix rain** (nothing open): canvas + `requestAnimationFrame`, fully stopped when off, hidden or minimized.
 - **Keys:** one keymap module; letter shortcuts match `event.code` (Vietnamese IME such as Unikey must not break them).
   Disable WebView2 browser accelerator keys and built-in zoom.
-- **Commands:** one command registry used by both the keymap and the help (from slice 18).
+- **Commands:** one command registry (`commands.ts`) used by both the keymap and the help.
 
 Layout: `src/` (frontend: `keymap`, `commands`, `palette`, `pdf`, `epub`, `annotations`, `bookmarks`, `panel`,
 `search`, `effects`),
@@ -474,7 +474,7 @@ selected text readable in the note editor, a shown note and the search input, an
 
 **User test:** select text while writing a note.
 
-## Slice 18: new keys, plain-text help, no palette. State: todo
+## Slice 18: new keys, plain-text help, no palette. State: verified
 Depends on: 17. Files: `src/keymap.ts`, `src/commands.ts`, `src/palette.ts`, `src/panel.ts`, `src/shift.ts`, `src/main.ts`.
 **Build:** SPEC "Keys and help".
 - Delete Shift Shift (`shift.ts`), `openPalette`, `Chord`, `pick`, `chooseTab`, Left-goes-back in lists, rotate left and
@@ -486,6 +486,17 @@ Depends on: 17. Files: `src/keymap.ts`, `src/commands.ts`, `src/palette.ts`, `sr
 
 **Done:** a test that every command has a key, that no two share one, that none is F1 to F12, and that help lists them
 all; all tests and the build pass; every key pressed once in the real app in a PDF and an EPUB.
+**Notes:**
+- A command is an entry in `COMMANDS` (`commands.ts`: title, key, `file`, `pdf`) and a function under the same title in
+  `actions` (`main.ts`). The compiler refuses one without the other. `helpLines` builds the help from `COMMANDS`, so
+  removing Ctrl+G means removing "go to page" in both places.
+- `palette.ts` kept its name; it holds all the boxes. `openChoice` lost its `back` argument.
+- E and D also work in the bookmark panel, which handles them itself (`panel.ts`). `openList` still swallows every key
+  but the arrows, Enter and Esc: D there is slice 20.
+- The help puts a PDF text selection back when it closes, so H still works after looking the key up.
+- Checked with key events carrying `đ` as the character, not with Unikey itself.
+- To drive the app: mouse input is in CSS pixels, screenshots were 1.25 times larger.
+
 **User test:** Ctrl+/ and type; go through the new keys with Unikey on.
 
 ## Slice 19: type the page number. State: todo

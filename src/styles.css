@@ -66,6 +66,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .box.goto { width: 220px; }
 .box:focus { outline: none; }
 .box p { margin: 0; padding: 8px 12px; overflow-wrap: anywhere; border-bottom: 1px solid var(--dim); }
+.box pre { margin: 0; padding: 8px 12px; max-height: 60vh; overflow: auto; border-top: 1px solid var(--dim); scrollbar-width: thin; font: inherit; line-height: 1.6; white-space: pre-wrap; }
 .box textarea {
   display: block; box-sizing: border-box; width: 100%; padding: 8px 12px; border: 0; outline: none; resize: none;
   background: none; color: inherit; font: inherit;
@@ -79,7 +80,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
 .box ul:first-child { border-top: 0; }
-.box ul:empty { display: none; }
 /* A highlight: its text and where it is, then its note. */
 .box.marks li { flex-wrap: wrap; row-gap: 2px; }
 .box.marks li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

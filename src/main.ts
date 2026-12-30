@@ -5,17 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Command } from "./commands";
+import { commandFor, helpLines, type Title } from "./commands";
 import { rain } from "./effects/rain";
 import { EpubView } from "./epub/view";
-import { Chord, CLOSE_ALL, keyId } from "./keymap";
 import {
-  answered, ask, boxOpen, closeBox, type Item, modal, openChoice, openList, openPageBox, openPalette, openSearch,
-  openSwitcher,
+  answered, ask, closeBox, modal, openChoice, openHelp, openList, openPageBox, openSearch, openSwitcher,
 } from "./palette";
 import { addBookmark, openBookmarks } from "./panel";
 import { PdfView } from "./pdf/view";
-import { DoubleShift } from "./shift";
 import { Tabs, tabNames } from "./tabs";
 import { toast } from "./toast";
 import type { Place, Viewer } from "./viewer";
@@ -307,22 +304,14 @@ async function bookmarkHere() {
 }
 
 /** The open tabs, most recently used first. */
-function tabItems(): Item[] {
+function switcher() {
   const titles = names();
-  return tabs.byRecency().map((tab) => ({
+  const items = tabs.byRecency().map((tab) => ({
     label: titles[tabs.items.indexOf(tab)] + mark(tab),
     hint: tab.path.slice(0, -fileName(tab.path).length - 1),
     run: () => activate(tabs.items.indexOf(tab)),
   }));
-}
-
-function switcher() {
-  openSwitcher(tabItems(), focusContent);
-}
-
-/** Starts on the previously used tab, like the switcher. */
-function chooseTab() {
-  openChoice(tabItems(), 1, focusContent, backToSearch);
+  openSwitcher(items, focusContent);
 }
 
 function setInvert(on: boolean) {
@@ -332,7 +321,7 @@ function setInvert(on: boolean) {
 
 function chooseTheme() {
   const items = THEME_NAMES.map((label, i) => ({ label, run: () => (setTheme(i), saveSoon()) }));
-  openChoice(items, theme, focusContent, backToSearch);
+  openChoice(items, theme, focusContent);
 }
 
 /** Applies to the title bar and, through prefers-color-scheme, to the page. */
@@ -341,81 +330,57 @@ function setTheme(next: number) {
   void getCurrentWindow().setTheme(THEMES[theme]).catch((error) => toast(String(error)));
 }
 
-const commands: Command[] = [
-  { title: "open", key: "Ctrl+KeyO", run: () => void openDialog() },
-  { title: "close", key: "Ctrl+KeyW", file: true, run: () => void closeTab() },
-  { title: "close all", key: CLOSE_ALL, file: true, run: () => void closeAllTabs() },
-  { title: "save", key: "Ctrl+KeyS", file: true, run: saveCurrent },
-  { title: "highlight", key: "KeyH", file: true, run: () => shown?.highlight(false) },
-  { title: "highlight with note", key: "KeyN", file: true, run: () => shown?.highlight(true) },
-  { title: "edit note", key: "KeyU", file: true, run: () => shown?.editNote() },
-  { title: "delete highlight", key: "KeyD", file: true, run: () => shown?.deleteSelected() },
-  { title: "highlights", key: "Ctrl+KeyL", file: true, run: () => void highlightList() },
-  { title: "search in file", key: "Ctrl+KeyF", file: true, run: searchFile },
-  { title: "bookmarks", key: "Ctrl+KeyB", file: true, run: () => void bookmarks() },
-  { title: "add bookmark", key: "Ctrl+KeyD", file: true, run: () => void bookmarkHere() },
-  { title: "reopen closed tab", key: "Ctrl+Shift+KeyT", run: () => void reopenTab() },
-  { title: "go to page", key: "Ctrl+KeyG", file: true, pdf: true, run: goToPage },
-  { title: "rotate left", key: "Ctrl+Shift+ArrowLeft", file: true, pdf: true, run: () => pdf()?.rotate(-1) },
-  { title: "rotate right", key: "Ctrl+Shift+ArrowRight", file: true, pdf: true, run: () => pdf()?.rotate(1) },
-  { title: "invert", key: "KeyI", run: () => (setInvert(!invert), saveSoon()) },
-  { title: "theme", run: chooseTheme },
-  { title: "quit", key: "Ctrl+KeyQ", run: () => void getCurrentWindow().close() },
-  { title: "switch tab", key: "Ctrl+Tab", file: true, run: switcher, pick: chooseTab },
-  { title: "previous page", key: "ArrowLeft", file: true, run: () => shown?.turn(-1) },
-  { title: "next page", key: "ArrowRight", file: true, run: () => shown?.turn(1) },
-  { title: "first page", key: "Home", file: true, run: () => shown?.first() },
-  { title: "last page", key: "End", file: true, run: () => shown?.last() },
-  { title: "back", key: "Alt+ArrowLeft", file: true, run: () => shown?.back() },
-  { title: "forward", key: "Alt+ArrowRight", file: true, run: () => shown?.forward() },
-];
-
-const available = (command: Command) =>
-  (!command.file || tabs.items.length > 0) && !(command.pdf && isEpub(tabs.current!.path));
-
-const chord = new Chord();
-addEventListener("mousedown", () => chord.reset(), true);
-addEventListener("blur", () => chord.reset());
-
-/** What was typed when the search last closed. */
-let searched = "";
-const backToSearch = () => palette(searched);
-
-function palette(text = "") {
-  chord.reset();
-  // The search input takes the selection away from a PDF page; a book page is a document with its own.
+function help() {
+  // The filter takes the selection away from a PDF page; a book page is a document with its own.
   const selection = getSelection()!;
   const range = selection.isCollapsed ? null : selection.getRangeAt(0).cloneRange();
-  const actions: Item[] = commands
-    .filter(available)
-    .map((c) => ({ label: c.title, hint: c.key?.replace(/Key|Arrow/g, ""), run: c.pick ?? c.run }));
-  openPalette(actions, (typed) => {
-    searched = typed;
+  openHelp(helpLines(), () => {
     focusContent();
     if (!range) return;
     selection.removeAllRanges();
     selection.addRange(range);
-  }, text);
+  });
 }
 
-const doubleShift = new DoubleShift();
-addEventListener("keydown", (e) => doubleShift.press(e.key, e.repeat), true);
-addEventListener("keyup", (e) => {
-  if (doubleShift.release(e.key, e.timeStamp) && !modal()) boxOpen() ? closeBox() : palette();
-}, true);
-addEventListener("mousedown", () => doubleShift.reset(), true);
-addEventListener("wheel", () => doubleShift.reset(), { capture: true, passive: true });
+const actions: Record<Title, () => void> = {
+  highlight: () => shown?.highlight(false),
+  "highlight with note": () => shown?.highlight(true),
+  "edit note, or rename bookmark": () => shown?.editNote(),
+  "delete highlight or bookmark": () => shown?.deleteSelected(),
+  "add bookmark": () => void bookmarkHere(),
+  invert: () => (setInvert(!invert), saveSoon()),
+  theme: chooseTheme,
+  "rotate right": () => pdf()?.rotate(),
+  "previous page": () => shown?.turn(-1),
+  "next page": () => shown?.turn(1),
+  "first page": () => shown?.first(),
+  "last page": () => shown?.last(),
+  "go to page": goToPage,
+  back: () => shown?.back(),
+  forward: () => shown?.forward(),
+  bookmarks: () => void bookmarks(),
+  "highlight list": () => void highlightList(),
+  search: searchFile,
+  open: () => void openDialog(),
+  save: saveCurrent,
+  quit: () => void getCurrentWindow().close(),
+  "close tab": () => void closeTab(),
+  "close all tabs": () => void closeAllTabs(),
+  "reopen closed tab": () => void reopenTab(),
+  "switch tab": switcher,
+  help,
+};
 
 addEventListener("keydown", (e) => {
   if (modal()) return;
-  const id = chord.press(keyId(e), e.key);
-  if (id === null) return e.preventDefault();
-  const command = commands.find((c) => c.key === id);
+  const command = commandFor(e);
   if (command) {
     e.preventDefault(); // also keeps an N from being typed into the note editor it opens
+    if (command.title === "help" && e.repeat) return; // still held from closing it
     closeBox();
-    if (available(command)) command.run();
-  } else if (id === "Ctrl+KeyA") e.preventDefault();
+    const available = (!command.file || tabs.items.length > 0) && !(command.pdf && isEpub(tabs.current!.path));
+    if (available) actions[command.title]();
+  } else if (e.ctrlKey && e.code === "KeyA") e.preventDefault();
 });
 
 addEventListener("wheel", (e) => {

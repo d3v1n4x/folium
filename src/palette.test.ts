@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { answered, ask, boxOpen, closeBox, matches, openChoice, openPalette } from "./palette";
+import { helpLines } from "./commands";
+import { answered, ask, closeBox, matches, openChoice, openHelp } from "./palette";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = () => {}; // jsdom has none
@@ -9,9 +10,10 @@ afterEach(() => closeBox());
 
 const input = () => document.querySelector<HTMLInputElement>(".box input")!;
 const rows = () => [...document.querySelectorAll(".box li span")].map((row) => row.textContent);
-const press = (code: string) =>
+const help = () => document.querySelector(".box pre")!;
+const press = (code: string, init: KeyboardEventInit = {}) =>
   (document.querySelector(".box input") ?? document.querySelector(".box"))!
-    .dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+    .dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true, cancelable: true, ...init }));
 const type = (text: string) => {
   input().value = text;
   input().dispatchEvent(new Event("input"));
@@ -25,44 +27,39 @@ it("filters by words in any order and case", () => {
   expect(matches("é".normalize("NFD"), "é".normalize("NFC"))).toBe(true);
 });
 
-it("lists nothing while the search is empty", () => {
-  const open = vi.fn();
-  openPalette([{ label: "open", hint: "Ctrl+O", run: open }, { label: "theme", run: () => {} }], () => {});
-  expect(rows()).toEqual([]);
-  press("ArrowDown");
+it("shows the help as plain text, filtered by what is typed", () => {
+  openHelp(helpLines(), () => {});
+  expect(help().textContent).toBe(helpLines().join("\n"));
+  expect(help().children.length).toBe(0);
+  type("page FIRST");
+  expect(help().textContent).toMatch(/^Home +first page$/);
   press("Enter");
-  expect(open).not.toHaveBeenCalled();
-  expect(boxOpen()).toBe(true);
-  type("ope");
-  expect(rows()).toEqual(["open"]);
-  expect(document.querySelector(".box small")!.textContent).toBe("Ctrl+O");
-  type(" ");
-  expect(rows()).toEqual([]);
-  type("ope");
-  press("Enter");
-  expect(open).toHaveBeenCalledOnce();
-  expect(boxOpen()).toBe(false);
+  (help() as HTMLElement).click();
+  expect(help().isConnected).toBe(true);
+  type("nothing like this");
+  expect(help().textContent).toBe("");
 });
 
-it("goes back with Left to the search and its text", () => {
-  let searched = "";
-  const search = (text = "") =>
-    openPalette([{ label: "theme", run: choose }, { label: "open", run: () => {} }], (typed) => (searched = typed), text);
+it("closes the help with Esc or a new press of Ctrl+/", () => {
+  const closed = vi.fn();
+  openHelp([], closed);
+  press("Escape");
+  openHelp([], closed);
+  press("Slash", { ctrlKey: true, repeat: true }); // still held from opening it
+  expect(document.querySelector(".box")).not.toBeNull();
+  press("Slash", { ctrlKey: true });
+  expect(document.querySelector(".box")).toBeNull();
+  expect(closed).toHaveBeenCalledTimes(2);
+});
+
+it("picks from a list, starting on the current value, where Left does nothing", () => {
   const picked = vi.fn();
-  const choose = () =>
-    openChoice(["auto", "dark"].map((label) => ({ label, run: () => picked(label) })), 1, () => {}, () => search(searched));
-  search();
-  type("the");
-  press("Enter");
-  expect(rows()).toEqual(["auto", "dark"]);
-  expect(document.querySelector(".selected span")!.textContent).toBe("dark");
+  openChoice(["auto", "dark"].map((label) => ({ label, run: () => picked(label) })), 1, () => {});
   press("ArrowLeft");
-  expect(input().value).toBe("the");
-  expect(rows()).toEqual(["theme"]);
-  press("Enter");
+  expect(rows()).toEqual(["auto", "dark"]);
   press("Enter");
   expect(picked.mock.calls).toEqual([["dark"]]);
-  expect(boxOpen()).toBe(false);
+  expect(document.querySelector(".box")).toBeNull();
 });
 
 it("keeps a question open on Left", () => {

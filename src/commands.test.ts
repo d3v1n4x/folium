@@ -1,0 +1,32 @@
+import { expect, it } from "vitest";
+import { commandFor, COMMANDS, helpLines } from "./commands";
+
+const press = (code: string, held: { ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) =>
+  commandFor({ code, ctrlKey: false, altKey: false, shiftKey: false, ...held })?.title;
+
+it("gives every command a key of its own, and no function key", () => {
+  const keys = COMMANDS.map((c) => c.key);
+  expect(keys.every((key) => /^(Ctrl\+)?(Alt\+)?(Shift\+)?\w+$/.test(key))).toBe(true);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(keys.filter((key) => /\bF\d+$/.test(key))).toEqual([]);
+});
+
+it("lists every command in the help, then the mouse actions", () => {
+  const lines = helpLines();
+  COMMANDS.forEach((c, i) => expect(lines[i]).toContain(c.title));
+  expect(lines[0]).toMatch(/^H +highlight$/);
+  expect(lines).toContainEqual(expect.stringMatching(/^R +rotate right \(PDF\)$/));
+  expect(lines).toContainEqual(expect.stringMatching(/^Ctrl\+Shift\+W +close all tabs$/));
+  expect(lines).toContainEqual(expect.stringMatching(/^Alt\+Left +back$/));
+  expect(lines).toContainEqual(expect.stringMatching(/^Ctrl\+\/ +help$/));
+  expect(lines.slice(COMMANDS.length).map((line) => line.split(/ {2,}/)[0]))
+    .toEqual(["Ctrl+wheel", "Drag", "Ctrl+drag", "Ctrl+click"]);
+});
+
+it("finds a command by its exact keys", () => {
+  expect(press("KeyB")).toBe("add bookmark");
+  expect(press("KeyB", { ctrlKey: true })).toBe("bookmarks");
+  expect(press("KeyW", { ctrlKey: true, shiftKey: true })).toBe("close all tabs");
+  for (const old of ["F2", "Delete", "KeyU"]) expect(press(old)).toBeUndefined();
+  expect(press("KeyD", { ctrlKey: true })).toBeUndefined();
+});

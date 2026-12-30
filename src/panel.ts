@@ -1,4 +1,5 @@
 import { type Drop, type Entry, flatten, insertAfter, type Line, move, remove } from "./bookmarks";
+import { keyId } from "./keymap";
 import { closeBox, frame } from "./palette";
 import { toast } from "./toast";
 import type { Viewer } from "./viewer";
@@ -125,18 +126,18 @@ export async function openBookmarks(view: Viewer, onClose: () => void, stillWant
 
   // Keys the panel does not use go on to the app, which closes it first.
   el.addEventListener("keydown", (e) => {
-    const id = `${e.ctrlKey ? "Ctrl+" : ""}${e.code}`;
+    const id = keyId(e);
     const actions: Record<string, () => void> = {
       ArrowDown: () => select(selected + 1),
       ArrowUp: () => select(selected - 1),
       Enter: () => visit(selected),
       NumpadEnter: () => visit(selected),
-      F2: rename,
-      Delete: () => {
+      KeyE: rename,
+      KeyD: () => {
         const entry = lines[selected]?.entry;
         if (entry) void edit(() => (remove(tree, entry), true));
       },
-      "Ctrl+KeyD": () => void add(),
+      KeyB: () => void add(),
       "Ctrl+KeyB": closeBox,
       Escape: closeBox,
     };
