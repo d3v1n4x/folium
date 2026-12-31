@@ -1,0 +1,2 @@
+epub, black page, left/right shows nothing, complete stuck, only ctrl b and go to a bookmark i can leave it, it is the page before the very first page, this is clearly a bug; sample file: learning-sql.epub
+OCR (scanned PDFs can be annotated or searched)
