@@ -2,7 +2,7 @@
 
 Requirements: `SPEC.md`. This file: architecture, slices and their state.
 
-**Testing mode: full run.** Slices 0 to 23 are done; 24 to 35 are verified and wait for the user's test.
+**Testing mode: full run.** Slices 0 to 35 are done.
 
 ## How to work
 1. Take the first slice that is not `done`. Set it to `in progress`.
@@ -661,7 +661,7 @@ Text files, a changed tab list, draggable popups, unsaved changes per tab with c
 about the Ctrl+Tab switcher, the Ctrl grab, tabs sharing one document and saving before sleep describe history, not the
 target. Order: 24, 25, 26, 27, 28, 29, then 30, 31 and 32 in any order or in parallel, 33, 34, 35.
 
-## Slice 24: tab list, draggable popups, no Ctrl grab. State: verified
+## Slice 24: tab list, draggable popups, no Ctrl grab. State: done
 Depends on: nothing. Files: `src/palette.ts`, `src/panel.ts`, `src/main.ts`, `src/commands.ts`, `src/pdf/view.ts`, `src/styles.css`,
 `src-tauri/src/db.rs`, `src-tauri/src/lib.rs`.
 **Build:** SPEC "Popups"; "Open files and session", the Ctrl+Tab point; "Reading and navigation", the grab point.
@@ -686,7 +686,7 @@ popup dragged, reopened, and reopened after a restart; reordering bookmarks and 
 text selects; Ctrl+click on a link and a note still works.
 **User test:** Ctrl+Tab, release, walk, Enter; drag the search box and a note, reopen them.
 
-## Slice 25: merge core and conflict window. State: verified
+## Slice 25: merge core and conflict window. State: done
 Depends on: 24. Files: `src/merge.ts`, `src/conflicts.ts`, their tests, `src/styles.css`.
 **Build:** SPEC "The same file in several tabs", without connecting it to a file format yet.
 - `merge.ts` is pure logic. A tab's changes are a set of items, each with a key, the value it had when the tab first changed it
@@ -721,7 +721,7 @@ around each other) and every key of the window, including changing an accepted c
 looked at in the real app with made-up conflicts, dark and light.
 **User test:** with slice 26.
 
-## Slice 26: PDF changes per tab. State: verified
+## Slice 26: PDF changes per tab. State: done
 Depends on: 25. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/pdf/outline.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/db.rs`,
 `src/pdf/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/tabs.ts`.
 **Build:** SPEC "The same file in several tabs", "Saving" and the sleep points, for PDF.
@@ -762,7 +762,7 @@ locked file, the app killed and started again, the file changed while asleep; me
 here.
 **User test:** one PDF in two tabs: change different highlights, save, look at the other; change the same note in both, save both.
 
-## Slice 27: EPUB changes per tab. State: verified
+## Slice 27: EPUB changes per tab. State: done
 Depends on: 26. Files: `src/epub/view.ts`, `src/epub/marks.ts`, `src/epub/toc.ts`, `src/bookmarks.ts`, `src/main.ts`,
 `src-tauri/src/epub.rs`, `src-tauri/src/db.rs`.
 **Build:** the same as slice 26, for EPUB.
@@ -787,7 +787,7 @@ Depends on: 26. Files: `src/epub/view.ts`, `src/epub/marks.ts`, `src/epub/toc.ts
 **Done:** tests as in slice 26; all tests and the build pass; seen in the real app with an EPUB in two tabs, asleep and awake.
 **User test:** as slice 26, with an EPUB; leave a tab with changes for over 5 minutes.
 
-## Slice 28: password-protected PDF. State: verified
+## Slice 28: password-protected PDF. State: done
 Depends on: 27. Files: `src-tauri/src/pdf.rs`, `src-tauri/src/lib.rs`, `src/pdf/view.ts`, `src/palette.ts`, `src/main.ts`,
 `src/commands.ts`, `src/styles.css`.
 **Build:** SPEC "Password-protected PDF".
@@ -818,7 +818,7 @@ long), nothing written before a save, no password or note in the database; all t
 file protected by folium opens in Edge with its password.
 **User test:** protect a copy with Ctrl+P and Ctrl+S, open it in another app, remove the password again.
 
-## Slice 29: open and edit text files. State: verified
+## Slice 29: open and edit text files. State: done
 Depends on: 28. Files: `src/text/view.ts`, `src/viewer.ts`, `src/main.ts`, `src/keymap.ts`, `src/commands.ts`, `src/styles.css`,
 `src-tauri/src/text.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/launch.rs`, `package.json`.
 **Build:** SPEC "Text files" except Ctrl+H, Ctrl+N and the formatted views; `md`, `json` and `xml` show coloured source for now.
@@ -857,7 +857,7 @@ with the new types, typing state against the keymap, drafts with undo; all tests
 incl. a 10 MB file; app start and opening a PDF not slower than in slice 23.
 **User test:** open a `txt` and a `json`, type Vietnamese with Unikey, Esc then T, save, undo after sleep.
 
-## Slice 30: new file, find and replace. State: verified
+## Slice 30: new file, find and replace. State: done
 Depends on: 29. Files: `src/main.ts`, `src/palette.ts`, `src/commands.ts`, `src/tabs.ts`, `src/text/view.ts`, `src/text/replace.ts`.
 **Build:** SPEC "Text files", the Ctrl+N and Ctrl+H points.
 - An unnamed tab is called `untitled` and sleeps with its draft like any other. An empty one closes without a question; a
@@ -879,7 +879,7 @@ Depends on: 29. Files: `src/main.ts`, `src/palette.ts`, `src/commands.ts`, `src/
 discarded; all tests and the build pass; seen in the real app.
 **User test:** Ctrl+N, type, wait for sleep, come back, save; Ctrl+H.
 
-## Slice 31: formatted Markdown. State: verified
+## Slice 31: formatted Markdown. State: done
 Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 **Build:** SPEC "Text files", the `md` point, as CodeMirror decorations over the source.
 - Only the lines being edited show their markup; not typing, none does. For a code block or a table that is the whole block. The
@@ -900,7 +900,7 @@ Depends on: 29. Files: `src/text/markdown.ts`, its test, `src/styles.css`.
 light, typing across lines, a 1 MB file scrolled and typed in smoothly.
 **User test:** open a real `.md`, edit a heading, a list, a table.
 
-## Slice 32: JSON and XML as a tree. State: verified
+## Slice 32: JSON and XML as a tree. State: done
 Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests, `src/styles.css`.
 **Build:** SPEC "Text files", the `json` / `xml` points.
 - The rows come from CodeMirror's syntax tree of the document, which tolerates errors; only rows near the screen are drawn.
@@ -926,7 +926,7 @@ Depends on: 29. Files: `src/text/tree.ts`, `src/text/tree-view.ts`, their tests,
 first, middle, last and only place, folded branches, invalid source, undo; all tests and the build pass; seen in the real app.
 **User test:** open a `json` and an `xml`, walk, edit, add and delete rows, break one on purpose.
 
-## Slice 33: text changes per tab. State: verified
+## Slice 33: text changes per tab. State: done
 Depends on: 30, 31, 32. Files: `src/text/view.ts`, `src/text/merge.ts`, `src/merge.ts`, `src/main.ts`, `package.json`.
 **Build:** SPEC "The same file in several tabs", for text.
 - Merge by lines with `node-diff3`: saved text the tab started from, the tab's text, new saved text. Take over the rest as one
@@ -950,7 +950,7 @@ Depends on: 30, 31, 32. Files: `src/text/view.ts`, `src/text/merge.ts`, `src/mer
 one; all tests and the build pass; seen in the real app for all four types, with the tree and the formatted view up to date.
 **User test:** one `md` in two tabs: change different paragraphs, then the same line, saving both.
 
-## Slice 34: save as. State: verified
+## Slice 34: save as. State: done
 Depends on: 28, 33. Files: `src/main.ts`, `src/commands.ts`, all `view.ts`, `src-tauri/src/lib.rs`, `src-tauri/src/db.rs`,
 `src-tauri/src/pdf.rs`, `src-tauri/src/epub.rs`.
 **Build:** SPEC "Saving", the Ctrl+Shift+S point.
@@ -973,7 +973,7 @@ Depends on: 28, 33. Files: `src/main.ts`, `src/commands.ts`, all `view.ts`, `src
 their highlights, a protected PDF stays protected, an open file is refused; all tests and the build pass; seen in the real app.
 **User test:** save a PDF and an EPUB with changes under a new name, open both old and new.
 
-## Slice 35: measure, clean up, final build. State: verified
+## Slice 35: measure, clean up, final build. State: done
 Depends on: 24 to 34.
 **Build:**
 - Repeat the measurements of slices 17 and 23 with the same files and method, and fix what got worse. Add: opening a 1 MB `md`
